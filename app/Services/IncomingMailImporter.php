@@ -3,12 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\MailImportNotConfigured;
-use App\Models\Booking;
-use App\Models\Document;
 use App\Models\ImportedMail;
-use App\Models\Trip;
-use App\Models\User;
-use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -17,8 +12,7 @@ class IncomingMailImporter
 {
     public function __construct(
         private readonly MailAiExtractor $extractor,
-        private readonly TripSummaryGenerator $summaryGenerator,
-        private readonly DocumentStorage $documentStorage,
+        private readonly BookingImports $drafts,
         private readonly MailImportLogger $logger,
         private readonly ImapMailbox $mailbox,
         private readonly MailContentReader $reader,
@@ -41,9 +35,12 @@ class IncomingMailImporter
             if (! config('mail_import.trusted_authserv_ids')) {
                 $problems[] = 'In MAIL_IMPORT_AUTHSERV_IDS fehlt die bestätigte Kennung des empfangenden Mailservers.';
             }
-        } elseif ($mode === 'dkim' && ! function_exists('dns_get_record')) {
-            $problems[] = 'Die direkte DKIM-Prüfung benötigt DNS-TXT-Abfragen mit dns_get_record.';
-        } elseif ($mode !== 'dkim') {
+        } elseif ($mode === 'dkim') {
+            $problem = DkimMailVerifier::configurationProblem();
+            if ($problem !== null) {
+                $problems[] = $problem;
+            }
+        } else {
             $problems[] = 'MAIL_IMPORT_AUTH_MODE muss authserv oder dkim sein.';
         }
 
@@ -84,7 +81,7 @@ class IncomingMailImporter
     {
         $key = $this->mailbox->key($uid);
         $existing = ImportedMail::query()->where('message_id', $key)->first();
-        if ($existing?->status === 'imported') {
+        if (in_array($existing?->status, ['imported', 'review', 'discarded'], true)) {
             $this->mailbox->markSeen($uid);
 
             return 'ignored';
@@ -116,11 +113,12 @@ class IncomingMailImporter
         }
         $subject = Str::limit(mb_decode_mimeheader((string) ($headers->subject ?? '')), 230, '');
         $record = $existing ?? new ImportedMail(['message_id' => $key]);
+        // A repeated rejection must also start a new retry interval when all fields are unchanged.
         $record->fill([
             'sender_email' => $sender ?? '', 'subject' => $subject, 'user_id' => $user?->id,
             'status' => $user ? 'processing' : 'blocked',
             'notes' => $user ? 'Mail wird verarbeitet.' : 'Absenderauthentifizierung oder Adressbestätigung fehlt.',
-        ])->save();
+        ])->updateTimestamps()->save();
         if (! $user) {
             if (config('mail_import.auth_mode') === 'dkim') {
                 $this->logger->info('Mail zurückgehalten. DKIM-Signatur, signierten Empfänger und bestätigte Absenderadresse prüfen.', ['imported_mail_id' => $record->id]);
@@ -136,25 +134,10 @@ class IncomingMailImporter
             }
             $mail = $this->reader->read($uid);
             $data = $this->extractor->extract($user, $subject, $mail['body'], $mail['attachments']);
-            $trip = $this->documentStorage->transaction(function () use ($user, $data, $subject, $mail, $record): Trip {
-                $trip = $this->resolveTrip($user, $data);
-                $booking = $this->createBooking($trip, $data, $subject);
-                foreach ($mail['attachments'] as $attachment) {
-                    $this->storeDocument($trip, $booking, $attachment, $data);
-                }
-                if (! $this->hasPdfAttachment($mail['attachments'])) {
-                    $this->storeMailPdfDocument($trip, $booking, $subject, $mail);
-                }
-                if ($booking) {
-                    app(BookingFlightImporter::class)->remember($booking, $data);
-                }
-                $record->update(['trip_id' => $trip->id, 'status' => 'imported', 'notes' => null, 'processed_at' => now()]);
-
-                return $trip;
-            });
+            $this->drafts->mail($user, $record, $mail, $data);
         } catch (Throwable $exception) {
             // A lost commit acknowledgement must never turn committed data into a retry.
-            if ($record->fresh()?->status === 'imported') {
+            if (in_array($record->fresh()?->status, ['imported', 'review', 'discarded'], true)) {
                 return 'imported';
             }
             $record->update(['status' => 'failed', 'notes' => 'Verarbeitung fehlgeschlagen; Wiederholung möglich.', 'processed_at' => now()]);
@@ -163,167 +146,9 @@ class IncomingMailImporter
             return 'failed';
         }
         // These operations must never turn a committed import into a retryable failure.
-        $this->regenerateSummary($trip);
-        $this->logger->info('Mail importiert.', ['imported_mail_id' => $record->id, 'user_id' => $user->id, 'trip_id' => $trip->id]);
+        $this->logger->info('Mail zur Prüfung gespeichert.', ['imported_mail_id' => $record->id, 'user_id' => $user->id]);
         $this->mailbox->markSeen($uid);
 
         return 'imported';
-    }
-
-    private function resolveTrip(User $user, array $data): Trip
-    {
-        [$bookingStartDate, $bookingEndDate] = $this->bookingDateRange($data);
-
-        if ($bookingStartDate) {
-            $trip = $this->findTripByDateRange($user, $bookingStartDate, $bookingEndDate ?: $bookingStartDate);
-
-            if ($trip) {
-                return $trip;
-            }
-        }
-
-        $tripId = (int) ($data['trip_id'] ?? 0);
-
-        if ($tripId > 0) {
-            $trip = $user->trips()->whereKey($tripId)->first()
-                ?? $user->sharedTrips()->whereKey($tripId)->first();
-
-            if ($trip) {
-                return $trip;
-            }
-        }
-
-        $startDate = BookingData::date($data['trip_start_date'] ?? '') ?: $bookingStartDate;
-        $endDate = BookingData::date($data['trip_end_date'] ?? '') ?: $bookingEndDate ?: $startDate;
-
-        return $user->trips()->create([
-            'title' => BookingData::clean($data['trip_title'] ?? '') ?: BookingData::clean($data['title'] ?? '') ?: 'Importierte Reise',
-            'type' => in_array($data['trip_type'] ?? '', Trip::TYPES, true) ? $data['trip_type'] : 'other',
-            'destination' => BookingData::clean($data['trip_destination'] ?? '') ?: null,
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-            'status' => in_array($data['trip_status'] ?? '', Trip::STATUSES, true) ? $data['trip_status'] : 'planned',
-            'notes' => BookingData::clean($data['trip_notes'] ?? '') ?: 'Automatisch aus weitergeleiteter Mail erstellt.',
-        ]);
-    }
-
-    private function bookingDateRange(array $data): array
-    {
-        $startDate = BookingData::date($data['start_date'] ?? '')
-            ?: BookingData::date($data['trip_start_date'] ?? '');
-        $endDate = BookingData::date($data['end_date'] ?? '')
-            ?: BookingData::date($data['trip_end_date'] ?? '')
-            ?: $startDate;
-
-        if ($startDate && $endDate && $endDate < $startDate) {
-            return [$endDate, $startDate];
-        }
-
-        return [$startDate, $endDate];
-    }
-
-    private function findTripByDateRange(User $user, string $bookingStartDate, string $bookingEndDate): ?Trip
-    {
-        $trips = $user->trips()
-            ->get(['id', 'user_id', 'title', 'start_date', 'end_date'])
-            ->merge($user->sharedTrips()->get([
-                'trips.id',
-                'trips.user_id',
-                'trips.title',
-                'trips.start_date',
-                'trips.end_date',
-            ]))
-            ->unique('id')
-            ->filter(fn (Trip $trip): bool => (bool) $trip->start_date)
-            ->filter(function (Trip $trip) use ($bookingStartDate, $bookingEndDate): bool {
-                $tripStartDate = $trip->start_date->toDateString();
-                $tripEndDate = $trip->end_date?->toDateString() ?: $tripStartDate;
-
-                return $bookingStartDate <= $tripEndDate && $bookingEndDate >= $tripStartDate;
-            });
-
-        return $trips
-            ->sortBy(function (Trip $trip) use ($bookingStartDate, $bookingEndDate): string {
-                $tripStartDate = $trip->start_date->toDateString();
-                $tripEndDate = $trip->end_date?->toDateString() ?: $tripStartDate;
-                $containsBooking = $bookingStartDate >= $tripStartDate && $bookingEndDate <= $tripEndDate;
-
-                return sprintf(
-                    '%d-%010d-%s',
-                    $containsBooking ? 0 : 1,
-                    abs(strtotime($tripStartDate) - strtotime($bookingStartDate)),
-                    $tripStartDate,
-                );
-            })
-            ->first();
-    }
-
-    private function createBooking(Trip $trip, array $data, string $subject): ?Booking
-    {
-        if (! ($data['create_booking'] ?? true)) {
-            return null;
-        }
-
-        $data['title'] = BookingData::clean($data['title'] ?? '') ?: $subject;
-        $data['notes'] = BookingData::clean($data['notes'] ?? '') ?: 'Automatisch aus weitergeleiteter Mail importiert.';
-        $validator = Validator::make(BookingData::normalize($data, $trip), BookingData::rules());
-
-        if ($validator->fails()) {
-            throw new RuntimeException('Die AI-Auswertung konnte nicht in eine gueltige Buchung umgewandelt werden.');
-        }
-
-        return $trip->bookings()->create($validator->validated());
-    }
-
-    private function storeDocument(Trip $trip, ?Booking $booking, array $attachment, array $data): void
-    {
-        $filename = $attachment['filename'] ?? 'mail-anhang';
-        $extension = pathinfo($filename, PATHINFO_EXTENSION);
-        $path = 'documents/'.$trip->id.'/'.Str::random(40).($extension ? ".{$extension}" : '');
-
-        $this->writeDocumentFile($path, $attachment['contents']);
-
-        $trip->documents()->create([
-            'booking_id' => $booking?->id,
-            'title' => BookingData::clean($data['document_title'] ?? '') ?: pathinfo($filename, PATHINFO_FILENAME) ?: 'Mail-Anhang',
-            'file_path' => $path,
-            'document_type' => in_array($data['document_type'] ?? '', Document::TYPES, true) ? $data['document_type'] : 'confirmation',
-            'notes' => 'Automatisch aus weitergeleiteter Mail gespeichert.',
-        ]);
-    }
-
-    private function storeMailPdfDocument(Trip $trip, ?Booking $booking, string $subject, array $mail): void
-    {
-        $path = 'documents/'.$trip->id.'/'.Str::random(40).'.pdf';
-        $this->writeDocumentFile($path, app(MailPdfRenderer::class)->render($subject, $mail['body']));
-
-        $trip->documents()->create([
-            'booking_id' => $booking?->id,
-            'title' => $subject ? 'Mail: '.$subject : 'Weitergeleitete Mail',
-            'file_path' => $path,
-            'document_type' => 'confirmation',
-            'notes' => 'Automatisch als PDF aus weitergeleiteter Mail gespeichert.',
-        ]);
-    }
-
-    private function writeDocumentFile(string $path, string $contents): void
-    {
-        $this->documentStorage->writePrivate($path, $contents);
-    }
-
-    private function hasPdfAttachment(array $attachments): bool
-    {
-        return collect($attachments)->contains(
-            fn (array $attachment): bool => Str::lower(pathinfo($attachment['filename'] ?? '', PATHINFO_EXTENSION)) === 'pdf'
-        );
-    }
-
-    private function regenerateSummary(Trip $trip): void
-    {
-        try {
-            $this->summaryGenerator->regenerate($trip->refresh());
-        } catch (Throwable) {
-            // Mail import remains successful even if summary generation fails.
-        }
     }
 }

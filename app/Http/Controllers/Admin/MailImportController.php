@@ -36,7 +36,7 @@ class MailImportController extends Controller
 
             return redirect()
                 ->route('admin.mail-import.index')
-                ->with('status', "{$stats['imported']} Mails importiert, {$stats['ignored']} ignoriert, {$stats['failed']} fehlgeschlagen, {$stats['deferred']} zurückgestellt.");
+                ->with('status', "{$stats['imported']} Mails zur Prüfung bereitgestellt, {$stats['ignored']} ignoriert, {$stats['failed']} fehlgeschlagen, {$stats['deferred']} zurückgestellt.");
         } catch (Throwable $exception) {
             $message = $this->logger->reportFailure('Manueller Email-Import ist fehlgeschlagen.', $exception);
 

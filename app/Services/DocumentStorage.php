@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BookingImportFile;
 use App\Models\Document;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -124,7 +125,8 @@ class DocumentStorage
         }
         $failed = 0;
         foreach (DB::table('document_file_deletions')->orderBy('id')->limit($limit)->get() as $entry) {
-            if (Document::query()->where('file_path', $entry->file_path)->exists()) {
+            if (Document::query()->where('file_path', $entry->file_path)->exists()
+                || BookingImportFile::where('file_path', $entry->file_path)->exists()) {
                 DB::table('document_file_deletions')->where('id', $entry->id)->delete();
 
                 continue;

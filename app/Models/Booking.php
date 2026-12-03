@@ -58,6 +58,10 @@ class Booking extends Model
         'booking_reference',
         'amount',
         'deposit_amount',
+        'cancellation_fee',
+        'fee_settled',
+        'refund_amount',
+        'refund_received',
         'currency',
         'start_date',
         'end_date',
@@ -73,6 +77,10 @@ class Booking extends Model
         return [
             'amount' => 'decimal:2',
             'deposit_amount' => 'decimal:2',
+            'cancellation_fee' => 'decimal:2',
+            'refund_amount' => 'decimal:2',
+            'fee_settled' => 'boolean',
+            'refund_received' => 'boolean',
             'start_date' => 'date',
             'end_date' => 'date',
             'due_date' => 'date',
@@ -98,6 +106,28 @@ class Booking extends Model
     public function flightExtractions(): HasMany
     {
         return $this->hasMany(BookingFlightExtraction::class);
+    }
+
+    public function reviewFingerprint(): string
+    {
+        return hash('sha256', json_encode($this->getRawOriginal(), JSON_THROW_ON_ERROR));
+    }
+
+    public function updateWithItinerary(array $fields): void
+    {
+        $previousStart = $this->start_date?->toDateString();
+        $previousEnd = $this->end_date?->toDateString();
+        $this->update($fields);
+        if ($previousStart && $this->start_date && $this->wasChanged(['start_date', 'end_date'])
+            && in_array($this->category, ['hotel', 'car', 'camper'], true)) {
+            $matching = $this->stops()->whereDate('start_date', $previousStart);
+            if ($previousEnd) {
+                $matching->whereDate('end_date', $previousEnd);
+            } else {
+                $matching->whereNull('end_date');
+            }
+            $matching->update(['start_date' => $this->start_date->toDateString(), 'end_date' => $this->end_date?->toDateString()]);
+        }
     }
 
     public function getCategoryLabelAttribute(): string
@@ -130,18 +160,18 @@ class Booking extends Model
         return round((float) $this->amount * $this->exchange_rate_to_chf, 2);
     }
 
-    public function getOpenAmountAttribute(): float
+    public function getOpenAmountAttribute(): ?float
     {
         return match ($this->payment_status) {
             'paid' => 0.0,
-            'partially_paid' => round((float) $this->amount - (float) $this->deposit_amount, 2),
+            'partially_paid' => $this->deposit_amount === null ? null : round((float) $this->amount - (float) $this->deposit_amount, 2),
             default => (float) $this->amount,
         };
     }
 
-    public function getOpenAmountChfAttribute(): float
+    public function getOpenAmountChfAttribute(): ?float
     {
-        return round($this->open_amount * $this->exchange_rate_to_chf, 2);
+        return $this->open_amount === null ? null : round($this->open_amount * $this->exchange_rate_to_chf, 2);
     }
 
     public function getDateRangeLabelAttribute(): string

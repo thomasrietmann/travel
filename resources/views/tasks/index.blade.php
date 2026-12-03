@@ -3,7 +3,6 @@
 @section('content')
     <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-            <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Tasks</p>
             <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">Offene Aufgaben</h1>
         </div>
         <a href="{{ route('dashboard') }}" class="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100">Zur Übersicht</a>
@@ -45,7 +44,7 @@
                                 <td class="px-5 py-4">{{ $task->priority_label }}</td>
                                 <td class="px-5 py-4 font-medium {{ $dueClass }}">{{ $task->due_date?->format('d.m.Y') ?? 'ohne Datum' }}</td>
                                 <td class="px-5 py-4 text-right">
-                                    <a href="{{ route('tasks.edit', $task) }}" class="font-medium text-slate-700 hover:text-slate-950">Bearbeiten</a>
+                                    @can('update', $task)<a href="{{ route('tasks.edit', $task) }}" class="font-medium text-slate-700 hover:text-slate-950">Bearbeiten</a>@endcan
                                 </td>
                             </tr>
                         @endforeach

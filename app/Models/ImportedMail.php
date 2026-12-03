@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ImportedMail extends Model
 {
@@ -24,6 +25,19 @@ class ImportedMail extends Model
         return [
             'processed_at' => 'datetime',
         ];
+    }
+
+    public function getStatusLabelAttribute(): string
+    {
+        return match ($this->status) {
+            'review' => 'Zur Prüfung bereit', 'imported' => 'Importiert', 'discarded' => 'Verworfen',
+            'failed' => 'Fehlgeschlagen', 'blocked' => 'Zurückgehalten', 'pending' => 'Vorgemerkt', default => 'In Prüfung',
+        };
+    }
+
+    public function draft(): HasOne
+    {
+        return $this->hasOne(BookingImport::class);
     }
 
     public function user(): BelongsTo

@@ -1,7 +1,9 @@
 <section id="tagesplan" aria-labelledby="plan-heading" class="mb-8 scroll-mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
     <header class="flex flex-wrap items-center justify-between gap-3 px-4 pb-4 pt-5 sm:px-6">
         <h2 id="plan-heading" class="text-xl font-semibold tracking-tight">Tagesplan</h2>
-        <a href="{{ route('trips.stops.create', $trip) }}" class="rounded-md bg-slate-950 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Stopp hinzufügen</a>
+        @if ($canEdit)
+            <a href="{{ route('trips.stops.create', $trip) }}" class="rounded-md bg-slate-950 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Stopp hinzufügen</a>
+        @endif
     </header>
 
     @if ($plan['hasFlights'] || $flightsOnly)
@@ -48,7 +50,7 @@
                         <div class="col-span-2 row-start-2 min-w-0 break-words sm:col-span-1 sm:col-start-2 sm:row-start-1">
                             <p class="font-semibold text-slate-950">
                                 @if ($booking)
-                                    <a href="{{ route('bookings.edit', $booking) }}" class="hover:underline">{{ $event['title'] }}</a>
+                                    <a href="{{ $canEdit ? route('bookings.edit', $booking) : route('trips.show', [$trip, 'liste' => 1]).'#booking-'.$booking->id }}" class="hover:underline">{{ $event['title'] }}</a>
                                 @else
                                     {{ $event['title'] }}
                                 @endif
@@ -65,10 +67,10 @@
                             @endif
                         </div>
                         <div class="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 text-xs sm:col-start-3 sm:flex-col sm:items-end sm:text-sm">
-                            @if ($stop)
+                            @if ($canEdit && $stop)
                                 <a href="{{ route('trips.stops.edit', [$trip, $stop]) }}" class="py-1 font-medium text-slate-700 hover:underline">Bearbeiten</a>
                             @endif
-                            @if ($booking && (! $stop || $booking->category === 'flight'))
+                            @if ($canEdit && $booking && (! $stop || $booking->category === 'flight'))
                                 <a href="{{ route('trips.stops.create', [$trip, 'booking' => $booking->id]) }}" class="py-1 font-medium text-slate-700 hover:underline">{{ $stop ? 'Weitere Teilstrecke' : 'Zeit und Ort ergänzen' }}</a>
                             @endif
                         </div>
@@ -92,16 +94,18 @@
                     @endphp
                     <li class="flex flex-col justify-between gap-1 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-4">
                         <div class="min-w-0 break-words">
-                            <a href="{{ route('bookings.edit', $booking) }}" class="font-medium text-slate-950 hover:underline">{{ $booking->title }}</a>
+                            <a href="{{ $canEdit ? route('bookings.edit', $booking) : route('trips.show', [$trip, 'liste' => 1]).'#booking-'.$booking->id }}" class="font-medium text-slate-950 hover:underline">{{ $booking->title }}</a>
                             <p class="mt-0.5 text-xs text-slate-600">{{ $entry['reason'] }} @if ($booking->start_date || $booking->end_date) · {{ $booking->date_range_label }} @endif</p>
                             @include('itinerary.booking-meta')
-                            @if ($booking->category === 'flight')
+                            @if ($canEdit && $booking->category === 'flight')
                                 <div class="mt-3">
                                     @include('itinerary.flight-import')
                                 </div>
                             @endif
                         </div>
-                        <a href="{{ route('trips.stops.create', [$trip, 'booking' => $booking->id]) }}" class="shrink-0 py-1 font-medium text-slate-700 hover:underline">{{ $booking->category === 'flight' ? 'Teilstrecke hinzufügen' : 'Tag zuweisen' }}</a>
+                        @if ($canEdit)
+                            <a href="{{ route('trips.stops.create', [$trip, 'booking' => $booking->id]) }}" class="shrink-0 py-1 font-medium text-slate-700 hover:underline">{{ $booking->category === 'flight' ? 'Teilstrecke hinzufügen' : 'Tag zuweisen' }}</a>
+                        @endif
                     </li>
                 @endforeach
             </ul>

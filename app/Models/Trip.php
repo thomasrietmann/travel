@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 class Trip extends Model
 {
@@ -63,6 +64,29 @@ class Trip extends Model
             ->orWhereHas('sharedUsers', fn (Builder $shared) => $shared->whereKey($user->id)));
     }
 
+    public function scopeUpcomingFor(Builder $query, User $user): Builder
+    {
+        return $query->visibleTo($user)->whereDate('start_date', '>', today())->orderBy('start_date');
+    }
+
+    public function scopeEditableBy(Builder $query, User $user): Builder
+    {
+        return $query->where(fn (Builder $visible) => $visible->where('user_id', $user->id)
+            ->orWhereHas('sharedUsers', fn (Builder $shared) => $shared->whereKey($user->id)->where('trip_user.role', 'editor')));
+    }
+
+    public function isEditableBy(User $user): bool
+    {
+        if ($this->isOwnedBy($user)) {
+            return true;
+        }
+        if ($this->relationLoaded('sharedUsers')) {
+            return $this->sharedUsers->find($user->id)?->pivot->role === 'editor';
+        }
+
+        return $this->sharedUsers()->whereKey($user->id)->wherePivot('role', 'editor')->exists();
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -70,7 +94,7 @@ class Trip extends Model
 
     public function sharedUsers(): BelongsToMany
     {
-        return $this->belongsToMany(User::class)->withTimestamps();
+        return $this->belongsToMany(User::class)->withPivot('role')->withTimestamps();
     }
 
     public function isOwnedBy(User $user): bool
@@ -112,64 +136,58 @@ class Trip extends Model
         return $this->hasMany(Document::class);
     }
 
+    public function getActiveBookingsAttribute(): Collection
+    {
+        return $this->bookings->where('booking_status', '!=', 'cancelled');
+    }
+
+    public function getUnclearBalancesAttribute(): Collection
+    {
+        return $this->active_bookings->filter(fn (Booking $booking) => $booking->open_amount === null);
+    }
+
     public function getTotalAmountAttribute(): float
     {
-        return (float) $this->bookings->sum('amount');
+        return (float) $this->active_bookings->sum('amount');
     }
 
     public function getPaidAmountAttribute(): float
     {
-        return round($this->total_amount - $this->open_amount, 2);
+        return round($this->active_bookings->sum(fn (Booking $b) => $b->open_amount === null ? 0 : $b->amount - $b->open_amount), 2);
     }
 
     public function getOpenAmountAttribute(): float
     {
-        return round($this->bookings->sum('open_amount'), 2);
+        return round($this->active_bookings->sum('open_amount'), 2);
     }
 
     public function getTotalAmountChfAttribute(): float
     {
-        return round($this->bookings->sum('amount_chf'), 2);
+        return round($this->active_bookings->sum('amount_chf'), 2);
     }
 
     public function getPaidAmountChfAttribute(): float
     {
-        return round($this->total_amount_chf - $this->open_amount_chf, 2);
+        return round($this->active_bookings->sum(fn (Booking $b) => $b->open_amount_chf === null ? 0 : $b->amount_chf - $b->open_amount_chf), 2);
     }
 
     public function getOpenAmountChfAttribute(): float
     {
-        return round($this->bookings->sum('open_amount_chf'), 2);
+        return round($this->active_bookings->sum('open_amount_chf'), 2);
     }
 
     public function getBookingCompletionPercentageAttribute(): int
     {
-        $total = $this->bookings->count();
+        $active = $this->active_bookings;
 
-        if ($total === 0) {
-            return 0;
-        }
-
-        $confirmed = $this->bookings
-            ->where('booking_status', 'confirmed')
-            ->count();
-
-        return (int) round(($confirmed / $total) * 100);
+        return $active->isEmpty() ? 0 : (int) round(100 * $active->where('booking_status', 'confirmed')->count() / $active->count());
     }
 
     public function getPaymentCompletionPercentageAttribute(): int
     {
-        $total = $this->bookings->count();
+        $active = $this->active_bookings;
 
-        if ($total === 0) {
-            return 0;
-        }
-
-        $paid = $this->bookings
-            ->where('payment_status', 'paid')
-            ->count();
-
-        return (int) round(($paid / $total) * 100);
+        return $active->isEmpty() ? 0 : (int) round(100 * $active->where('payment_status', 'paid')->count() / $active->count());
     }
 
     public function getOpenTasksCountAttribute(): int
@@ -177,33 +195,61 @@ class Trip extends Model
         return $this->tasks->where('status', 'open')->count();
     }
 
+    public function getDeadlinesAttribute(): Collection
+    {
+        $items = collect();
+        $today = today();
+        $add = function (Carbon $date, string $title, string $anchor) use ($items, $today): void {
+            $group = $date->lt($today) ? 'Überfällig' : ($date->isSameDay($today) ? 'Heute' : 'Demnächst');
+            $items->push(compact('date', 'title', 'anchor', 'group'));
+        };
+
+        foreach ($this->active_bookings as $booking) {
+            $anchor = 'booking-'.$booking->id;
+            if ($booking->due_date && $booking->payment_status !== 'paid' && $booking->open_amount !== 0.0) {
+                $add($booking->due_date, $booking->title.($booking->open_amount === null ? ' · Restbetrag klären' : ' · bezahlen'), $anchor);
+            }
+            if ($booking->cancellation_deadline && $booking->cancellation_deadline->gte($today)) {
+                $add($booking->cancellation_deadline, $booking->title.' · Stornooption prüfen', $anchor);
+            }
+        }
+        foreach ($this->tasks->where('status', 'open') as $task) {
+            if ($task->due_date) {
+                $add($task->due_date, $task->title.' · Aufgabe erledigen', 'task-'.$task->id);
+            }
+        }
+
+        return $items->sortBy('date')->values();
+    }
+
     public function getNextDueDateAttribute(): ?Carbon
     {
-        return collect([
-            ...$this->bookings->pluck('due_date')->filter(),
-            ...$this->tasks->where('status', 'open')->pluck('due_date')->filter(),
-            ...$this->bookings->pluck('cancellation_deadline')->filter(),
-        ])->sort()->first();
+        return $this->deadlines->first()['date'] ?? null;
     }
 
     public function getHasOverdueItemsAttribute(): bool
     {
-        return $this->tasks->where('status', 'open')->contains(fn (Task $task) => $task->due_date?->isPast())
-            || $this->bookings->whereIn('payment_status', ['unpaid', 'partially_paid'])
-                ->contains(fn (Booking $booking) => $booking->due_date?->isPast());
+        return $this->next_due_date?->lt(today()) ?? false;
+    }
+
+    public function getTrafficLightLabelAttribute(): string
+    {
+        $next = $this->deadlines->first();
+        if ($next && $next['group'] !== 'Demnächst') {
+            return $next['group'] === 'Heute' ? 'Heute fällig' : 'Überfällig';
+        }
+
+        return $this->open_tasks_count || $this->booking_completion_percentage < 100 || $this->unclear_balances->isNotEmpty()
+            ? 'Planung offen' : 'Im Plan';
     }
 
     public function getTrafficLightAttribute(): string
     {
-        if ($this->has_overdue_items) {
-            return 'red';
-        }
-
-        if ($this->open_tasks_count > 0 || $this->booking_completion_percentage < 100) {
-            return 'yellow';
-        }
-
-        return 'green';
+        return match ($this->traffic_light_label) {
+            'Überfällig' => 'red',
+            'Im Plan' => 'green',
+            default => 'yellow',
+        };
     }
 
     public function getTypeLabelAttribute(): string

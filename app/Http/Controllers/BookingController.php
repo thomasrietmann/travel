@@ -23,7 +23,6 @@ class BookingController extends Controller
             'trip' => $trip,
             'booking' => new Booking([
                 'start_date' => $trip->start_date,
-                'end_date' => $trip->start_date,
             ]),
         ]);
     }
@@ -57,20 +56,7 @@ class BookingController extends Controller
 
         $this->storage->transaction(function () use ($request, $booking): void {
             $booking = Booking::query()->lockForUpdate()->findOrFail($booking->id);
-            $previousStart = $booking->start_date?->toDateString();
-            $previousEnd = $booking->end_date?->toDateString();
-            $booking->update($this->bookingData($request));
-            if ($previousStart && $booking->start_date && $booking->wasChanged(['start_date', 'end_date'])
-                && in_array($booking->category, ['hotel', 'car', 'camper'], true)) {
-                // Move an enriched stay or rental that followed the original reservation period.
-                $matchingStops = $booking->stops()->whereDate('start_date', $previousStart);
-                if ($previousEnd) {
-                    $matchingStops->whereDate('end_date', $previousEnd);
-                } else {
-                    $matchingStops->whereNull('end_date');
-                }
-                $matchingStops->update(['start_date' => $booking->start_date->toDateString(), 'end_date' => $booking->end_date?->toDateString()]);
-            }
+            $booking->updateWithItinerary($this->bookingData($request));
             $this->storeDocument($request, $booking->trip, $booking);
         });
 

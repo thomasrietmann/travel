@@ -1,8 +1,25 @@
 document.querySelectorAll('[data-copy-to-end-date]').forEach((startDate) => {
     const endDate = startDate.form.elements.namedItem('end_date');
+    const feedback = document.createElement('p');
+    feedback.id = endDate.id + '-range';
+    feedback.className = 'mt-1 text-sm text-red-700';
+    feedback.setAttribute('aria-live', 'polite');
+    endDate.after(feedback);
+    endDate.setAttribute('aria-describedby', [endDate.getAttribute('aria-describedby'), feedback.id].filter(Boolean).join(' '));
+    const checkRange = () => {
+        endDate.min = startDate.value;
+        const invalid = Boolean(endDate.value && startDate.value && endDate.value < startDate.value);
+        const message = invalid ? 'Das Ende liegt vor dem Beginn. Bitte prüfe beide Daten.' : '';
+        endDate.setCustomValidity(message);
+        endDate.setAttribute('aria-invalid', String(invalid));
+        feedback.textContent = message;
+    };
     startDate.addEventListener('change', () => {
-        endDate.value = startDate.value;
+        if (!endDate.value) endDate.value = startDate.value;
+        checkRange();
     });
+    endDate.addEventListener('input', checkRange);
+    checkRange();
 });
 
 document.querySelectorAll('[data-mobile-menu-button]').forEach((button) => {
@@ -17,91 +34,88 @@ document.querySelectorAll('[data-mobile-menu-button]').forEach((button) => {
         });
 
 document.querySelectorAll('[data-booking-import-form]').forEach((form) => {
-            const input = form.querySelector('[data-booking-file-input]');
-            const dropzone = form.querySelector('[data-booking-dropzone]');
-            const fileName = form.querySelector('[data-booking-file-name]');
-            let selectedFiles = [];
-            const supportsAdditiveFiles = typeof DataTransfer === 'function';
+    const input = form.querySelector('[data-booking-file-input]');
+    const dropzone = form.querySelector('[data-booking-dropzone]');
+    const list = form.querySelector('[data-booking-file-name]');
+    let selected = [];
+    const canCombine = typeof DataTransfer === 'function';
 
-            const fileKey = (file) => `${file.name}-${file.size}-${file.lastModified}`;
+    function sync() {
+        if (canCombine) {
+            const transfer = new DataTransfer();
+            selected.forEach((file) => transfer.items.add(file));
+            input.files = transfer.files;
+        }
+    }
 
-            const syncInput = () => {
-                if (!supportsAdditiveFiles) {
-                    return;
-                }
-
-                const transfer = new DataTransfer();
-
-                selectedFiles.slice(0, 3).forEach((file) => {
-                    transfer.items.add(file);
-                });
-
-                input.files = transfer.files;
-            };
-
-            const addFiles = (files) => {
-                if (!supportsAdditiveFiles) {
-                    selectedFiles = Array.from(files).slice(0, 3);
-                    showFile();
-                    return;
-                }
-
-                const existing = new Set(selectedFiles.map(fileKey));
-
-                Array.from(files).forEach((file) => {
-                    const key = fileKey(file);
-
-                    if (!existing.has(key) && selectedFiles.length < 3) {
-                        selectedFiles.push(file);
-                        existing.add(key);
-                    }
-                });
-
-                syncInput();
-                showFile();
-            };
-
-            const showFile = () => {
-                if (!selectedFiles.length) {
-                    fileName.classList.add('hidden');
-                    fileName.textContent = '';
-                    return;
-                }
-
-                const names = selectedFiles.map((file) => file.name);
-
-                fileName.textContent = selectedFiles.length === 1
-                    ? names[0]
-                    : `${selectedFiles.length} Dateien: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' ...' : ''}`;
-                fileName.classList.remove('hidden');
-            };
-
-            input.addEventListener('change', () => {
-                addFiles(input.files);
-            });
-
-            ['dragenter', 'dragover'].forEach((eventName) => {
-                dropzone.addEventListener(eventName, (event) => {
-                    event.preventDefault();
-                    dropzone.classList.add('border-slate-900', 'bg-slate-50');
-                });
-            });
-
-            ['dragleave', 'drop'].forEach((eventName) => {
-                dropzone.addEventListener(eventName, (event) => {
-                    event.preventDefault();
-                    dropzone.classList.remove('border-slate-900', 'bg-slate-50');
-                });
-            });
-
-            dropzone.addEventListener('drop', (event) => {
-                if (!event.dataTransfer.files.length) {
-                    return;
-                }
-
-                addFiles(event.dataTransfer.files);
-            });
+    function show(rejected = []) {
+        list.replaceChildren();
+        selected.forEach((file) => {
+            const row = document.createElement('li');
+            row.textContent = file.name + ' · bereit ';
+            if (canCombine) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'underline';
+                remove.textContent = 'Entfernen';
+                remove.setAttribute('aria-label', file.name + ' entfernen');
+                remove.onclick = () => { selected = selected.filter((item) => item !== file); sync(); show(); };
+                row.append(remove);
+            }
+            list.append(row);
         });
+        rejected.forEach((message) => {
+            const row = document.createElement('li');
+            row.className = 'text-red-700';
+            row.textContent = message;
+            list.append(row);
+        });
+    }
+
+    function addFiles(files) {
+        const errors = [];
+        if (!canCombine) selected = [];
+        Array.from(files).forEach((file) => {
+            if (selected.some((other) => other.name === file.name && other.size === file.size && other.lastModified === file.lastModified)) return;
+            if (selected.length >= 3) errors.push(file.name + ' · bitte im nächsten Durchgang hinzufügen (maximal drei).');
+            else if (file.size > 10 * 1024 * 1024) errors.push(file.name + ' · grösser als 10 MB.');
+            else selected.push(file);
+        });
+        sync();
+        input.setCustomValidity(!canCombine && errors.length ? 'Bitte höchstens drei passende Dateien auswählen.' : '');
+        show(errors);
+    }
+
+    input.addEventListener('change', () => addFiles(input.files));
+    if (canCombine) {
+        dropzone.addEventListener('dragover', (event) => event.preventDefault());
+        dropzone.addEventListener('drop', (event) => { event.preventDefault(); addFiles(event.dataTransfer.files); });
+    }
+    form.addEventListener('submit', () => {
+        form.querySelector('button:not([type="button"])').disabled = true;
+        form.querySelector('[data-upload-progress]').textContent = 'Belege werden eingelesen …';
+    });
+});
+
+document.querySelectorAll('[data-import-review]').forEach((form) => {
+    const fields = form.querySelector('[data-review-fields]');
+    const separate = form.querySelector('[data-new-booking]');
+    const showMode = () => {
+        const mode = form.elements.mode.value;
+        fields.hidden = fields.disabled = !['new', 'update'].includes(mode);
+        if (separate) separate.hidden = mode !== 'new';
+    };
+    form.addEventListener('change', showMode);
+    showMode();
+});
+
+const cancellationFields = document.querySelector('[data-cancellation-fields]');
+if (cancellationFields) {
+    const status = cancellationFields.form.elements.namedItem('booking_status');
+    const showCancellation = () => { cancellationFields.hidden = status.value !== 'cancelled'; };
+    status.addEventListener('change', showCancellation);
+    showCancellation();
+}
 
 const paymentStatus = document.getElementById('payment_status');
 if (paymentStatus) {

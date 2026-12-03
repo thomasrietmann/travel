@@ -15,6 +15,9 @@ class ReleaseUpgrade
         '2026_11_21_000001_add_deposit_amount_to_bookings_table',
         '2026_11_21_000002_create_itinerary_stops_table',
         '2026_11_21_000003_create_booking_flight_extractions_table',
+        '2026_12_03_000001_add_cancellation_amounts_to_bookings',
+        '2026_12_03_000002_create_booking_imports',
+        '2026_12_03_000003_add_share_roles_and_countdown_selection',
     ];
 
     /** Refuse a fresh install, unexpected migrations, or a partially applied MySQL DDL change. */
@@ -38,11 +41,17 @@ class ReleaseUpgrade
             Schema::hasColumn('user_email_aliases', 'verified_at'),
             Schema::hasColumn('imported_mails', 'attempts'),
         ];
+        $cancellation = array_map(fn ($field) => Schema::hasColumn('bookings', $field), ['cancellation_fee', 'fee_settled', 'refund_amount', 'refund_received']);
+        $imports = [Schema::hasTable('booking_imports'), Schema::hasTable('booking_import_files')];
+        $sharing = [Schema::hasColumn('trip_user', 'role'), Schema::hasColumn('users', 'countdown_trip_ids'), Schema::hasColumn('users', 'countdown_birthdays')];
         if ($first !== in_array(self::MIGRATIONS[0], $ran, true)
             || $second !== array_fill(0, 3, in_array(self::MIGRATIONS[1], $ran, true))
             || Schema::hasColumn('bookings', 'deposit_amount') !== in_array(self::MIGRATIONS[2], $ran, true)
             || Schema::hasTable('itinerary_stops') !== in_array(self::MIGRATIONS[3], $ran, true)
-            || Schema::hasTable('booking_flight_extractions') !== in_array(self::MIGRATIONS[4], $ran, true)) {
+            || Schema::hasTable('booking_flight_extractions') !== in_array(self::MIGRATIONS[4], $ran, true)
+            || $cancellation !== array_fill(0, 4, in_array(self::MIGRATIONS[5], $ran, true))
+            || $imports !== array_fill(0, 2, in_array(self::MIGRATIONS[6], $ran, true))
+            || $sharing !== array_fill(0, 3, in_array(self::MIGRATIONS[7], $ran, true))) {
             throw new DomainException('Partielle oder fremde Schemaänderung erkannt. Nicht blind wiederholen; Schema und migrations-Tabelle prüfen.');
         }
         if ($second[0] && ! DB::table('email_identity_lock')->where('id', 1)->exists()) {

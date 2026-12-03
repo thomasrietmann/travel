@@ -15,6 +15,7 @@ use App\Services\MailContentReader;
 use App\Services\MailImportLogger;
 use App\Services\ProcessLock;
 use App\Services\TrustedMailSender;
+use Composer\Autoload\ClassLoader;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,12 +23,17 @@ use Illuminate\Support\Facades\Storage;
 use Mockery;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RuntimeException;
 use Tests\Support\FakeMailbox;
+use Tests\Support\ConfirmsBookingImports;
 use Tests\TestCase;
 
 class MailImportSafetyTest extends TestCase
 {
+    use ConfirmsBookingImports;
+
     private FakeMailbox $mailbox;
 
     private Trip $trip;
@@ -98,6 +104,32 @@ class MailImportSafetyTest extends TestCase
         }
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_a_deployment_missing_the_dkim_package_reports_it_before_opening_imap(): void
+    {
+        // Reproduce a code-only deployment with the previous Composer packages.
+        $loader = ClassLoader::getRegisteredLoaders()[base_path('vendor')];
+        spl_autoload_unregister([$loader, 'loadClass']);
+        spl_autoload_register(static function (string $class) use ($loader): void {
+            if (! str_starts_with($class, 'Dachs\\MailAuth\\')) {
+                $loader->loadClass($class);
+            }
+        });
+
+        $this->assertSame($this->mailbox->sender, app(TrustedMailSender::class)->address($this->mailbox->headers(1), $this->mailbox->rawHeaders(1)));
+        config(['mail_import.auth_mode' => 'dkim']);
+        $this->mock(ImapMailbox::class)->shouldNotReceive('open');
+        $this->actingAs(User::factory()->create(['is_admin' => true]))
+            ->post(route('admin.mail-import.store'))
+            ->assertRedirect(route('admin.mail-import.index'))
+            ->assertSessionHas('error', fn (string $message) => str_contains($message, 'dachs/mail-auth'));
+        $this->assertStringContainsString('composer install', implode("\n", app(MailImportLogger::class)->lastLines()));
+        $this->artisan('mail:import')->expectsOutputToContain('dachs/mail-auth')->assertFailed();
+        $this->artisan('mail:check-sender', ['eml' => 'sample.eml'])->expectsOutputToContain('dachs/mail-auth')->assertFailed();
+        $this->assertDatabaseCount('imported_mails', 0);
+    }
+
     public function test_manual_import_hides_unexpected_mailbox_error_details(): void
     {
         $this->mock(ImapMailbox::class)->shouldReceive('open')->once()->andThrow(new RuntimeException('private-server-reply'));
@@ -117,6 +149,9 @@ class MailImportSafetyTest extends TestCase
         $service = app(IncomingMailImporter::class);
         $this->assertSame(1, $service->import()['imported']);
         $this->assertSame(1, $service->import()['ignored']);
+        $this->assertDatabaseCount('bookings', 0);
+        $this->assertDatabaseCount('documents', 0);
+        $this->confirmDraft($this->trip);
         $this->assertDatabaseCount('bookings', 1);
         $this->assertDatabaseCount('documents', 1);
         $path = $this->trip->documents()->first()->file_path;
@@ -135,6 +170,8 @@ class MailImportSafetyTest extends TestCase
             ]],
         ]);
         $this->assertSame(1, app(IncomingMailImporter::class)->import()['imported']);
+        $this->assertDatabaseCount('itinerary_stops', 0);
+        $this->confirmDraft($this->trip);
         $booking = Booking::query()->sole();
         $this->assertSame(1, $booking->stops()->count());
         $this->assertSame('completed', $booking->flightExtractions()->sole()->status);
@@ -148,7 +185,8 @@ class MailImportSafetyTest extends TestCase
         $this->mailbox->failSeen = true;
         $service = app(IncomingMailImporter::class);
         $this->assertSame(1, $service->import()['failed']);
-        $this->assertDatabaseHas('imported_mails', ['status' => 'imported']);
+        $this->assertDatabaseHas('imported_mails', ['status' => 'review']);
+        $this->confirmDraft($this->trip);
         $this->mailbox->failSeen = false;
         $this->assertSame(1, $service->import()['ignored']);
         $this->assertDatabaseCount('bookings', 1);
@@ -275,9 +313,10 @@ class MailImportSafetyTest extends TestCase
         $this->extractor()->shouldReceive('extract')->once()->andReturn(['trip_id' => $this->trip->id, 'title' => 'Ticket']);
         $service = app(IncomingMailImporter::class);
         $this->assertSame(1, $service->import()['imported']);
-        $this->assertDatabaseHas('imported_mails', ['status' => 'imported']);
+        $this->assertDatabaseHas('imported_mails', ['status' => 'review']);
         $this->assertSame(1, $service->import()['ignored']);
-        $this->assertDatabaseCount('bookings', 1);
+        $this->assertDatabaseCount('booking_imports', 1);
+        $this->assertDatabaseCount('bookings', 0);
     }
 
     public function test_quoted_header_reason_with_escaped_quote_cannot_inject_a_result(): void

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\TripRequest;
+use App\Models\BookingImport;
 use App\Models\Trip;
 use App\Services\DocumentStorage;
 use App\Services\TripItinerary;
@@ -84,6 +85,12 @@ class TripController extends Controller
             $current = Trip::query()->lockForUpdate()->findOrFail($trip->id);
             foreach ($current->documents()->get() as $document) {
                 $storage->scheduleDeletion($document->file_path);
+            }
+            foreach (BookingImport::where('source', 'web')->where('trip_id', $current->id)->with('files')->get() as $draft) {
+                foreach ($draft->files->whereNotNull('file_path') as $file) {
+                    $storage->scheduleDeletion($file->file_path);
+                }
+                $draft->delete();
             }
             $current->delete();
         });

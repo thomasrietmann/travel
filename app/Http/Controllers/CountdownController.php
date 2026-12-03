@@ -2,66 +2,50 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\CountdownSelectionRequest;
 use App\Models\Trip;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
 class CountdownController extends Controller
 {
     public function __invoke(Request $request): View
     {
-        $user = $request->user();
-
-        return view('countdown.index', [
-            'countdownItems' => $this->countdownItems($user),
-            'public' => false,
-        ]);
+        return view('countdown.index', ['countdownItems' => $this->items($request->user()), 'public' => false]);
     }
 
     public function public(string $token): View
     {
-        $user = User::query()
-            ->where('countdown_share_token', $token)
-            ->firstOrFail();
+        $user = User::where('countdown_share_token', $token)->firstOrFail();
 
         return view('countdown.index', [
-            'countdownItems' => $this->countdownItems($user),
+            'countdownItems' => $this->items($user, $user->countdown_trip_ids ?? [], $user->countdown_birthdays),
             'public' => true,
         ]);
     }
 
-    private function countdownItems(User $user)
+    public function preview(CountdownSelectionRequest $request): View
     {
-        return $this->upcomingTrips($user)
-            ->map(fn (Trip $trip) => [
-                'type' => 'trip',
-                'date' => $trip->start_date,
-                'trip' => $trip,
-            ])
-            ->merge($this->upcomingBirthdays($user))
-            ->sortBy('date')
-            ->values();
+        $ids = $request->tripIds();
+        $birthdays = $request->boolean('include_birthdays');
+        $request->flashOnly(['countdown_selection', 'trip_ids', 'include_birthdays']);
+
+        return view('countdown.index', [
+            'countdownItems' => $this->items($request->user(), $ids, $birthdays),
+            'public' => true, 'preview' => true, 'ids' => $ids, 'birthdays' => $birthdays,
+        ]);
     }
 
-    private function upcomingTrips(User $user)
+    private function items(User $user, ?array $ids = null, bool $birthdays = true): Collection
     {
-        return Trip::query()
-            ->with(['bookings', 'tasks'])
-            ->visibleTo($user)
-            ->whereDate('start_date', '>', today())
-            ->orderBy('start_date')
-            ->get();
-    }
+        $trips = Trip::upcomingFor($user)->when($ids !== null, fn ($q) => $q->whereKey($ids))->get()
+            ->map(fn (Trip $trip) => ['type' => 'trip', 'date' => $trip->start_date, 'trip' => $trip]);
+        $events = $birthdays ? $user->birthdays()->get()->map(fn ($birthday) => [
+            'type' => 'birthday', 'date' => $birthday->nextBirthdayDate(), 'birthday' => $birthday,
+        ]) : collect();
 
-    private function upcomingBirthdays(User $user)
-    {
-        return $user->birthdays()
-            ->get()
-            ->map(fn ($birthday) => [
-                'type' => 'birthday',
-                'date' => $birthday->nextBirthdayDate(),
-                'birthday' => $birthday,
-            ]);
+        return $trips->concat($events)->sortBy('date')->values();
     }
 }

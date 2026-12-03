@@ -14,7 +14,7 @@ class DocumentPolicy
 
     public function update(User $user, Document $document): bool
     {
-        return $this->view($user, $document);
+        return $document->trip->isEditableBy($user);
     }
 
     public function delete(User $user, Document $document): bool

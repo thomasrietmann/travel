@@ -32,10 +32,19 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 });
 
 Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
+    Route::get('/imports', [BookingImportController::class, 'index'])->name('imports.index');
+    Route::get('/imports/{import}', [BookingImportController::class, 'show'])->whereNumber('import')->name('imports.show');
+    Route::get('/imports/{import}/files/{file}', [BookingImportController::class, 'file'])->whereNumber(['import', 'file'])->name('imports.file');
+    Route::post('/imports/{import}/confirm', [BookingImportController::class, 'confirm'])->name('imports.confirm');
+    Route::post('/imports/{import}/retry', [BookingImportController::class, 'retry'])->middleware('throttle:ai-import')->name('imports.retry');
+    Route::delete('/imports/{import}', [BookingImportController::class, 'discard'])->name('imports.discard');
+    Route::post('/import-mail/{mail}/retry', [BookingImportController::class, 'retryMail'])->middleware('throttle:ai-import')->name('imports.mail.retry');
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::get('/tasks', OpenTasksController::class)->name('tasks.index');
     Route::get('/documents', DocumentOverviewController::class)->name('documents.index');
     Route::get('/countdown', CountdownController::class)->name('countdown.index');
+    Route::post('/settings/countdown/preview', [CountdownController::class, 'preview'])->name('settings.countdown.preview');
+    Route::put('/settings/countdown', [SettingsController::class, 'saveCountdown'])->name('settings.countdown.save');
     Route::post('/settings/countdown', [SettingsController::class, 'rotateCountdown'])->name('settings.countdown.rotate');
     Route::delete('/settings/countdown', [SettingsController::class, 'revokeCountdown'])->name('settings.countdown.revoke');
     Route::post('/email/verification-notification', [EmailVerificationController::class, 'send'])->middleware('throttle:verification')->name('verification.send');
@@ -51,6 +60,7 @@ Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
     Route::resource('trips', TripController::class);
     Route::resource('trips.stops', ItineraryStopController::class)->scoped()->except(['index', 'show']);
     Route::post('/trips/{trip}/shares', [TripShareController::class, 'store'])->name('trips.shares.store');
+    Route::patch('/trips/{trip}/shares/{user}', [TripShareController::class, 'update'])->name('trips.shares.update');
     Route::delete('/trips/{trip}/shares/{user}', [TripShareController::class, 'destroy'])->name('trips.shares.destroy');
     Route::post('/trips/{trip}/bookings/import', [BookingImportController::class, 'store'])->middleware('throttle:ai-import')->name('trips.bookings.import');
     Route::post('/bookings/{booking}/flight-import', BookingFlightImportController::class)->middleware('throttle:ai-import')->name('bookings.flights.import');

@@ -30,7 +30,7 @@
         <p class="mt-2 text-sm">Blockierte oder fehlgeschlagene Mails bleiben zur Klärung im Postfach. Nach der Korrektur kann ein Administrator den Import anhand der ID erneut freigeben.</p>
         <table class="mt-4 w-full text-left text-sm">
             <thead><tr><th>ID</th><th>Status</th><th>Versuche</th><th>Aktualisiert</th></tr></thead>
-            <tbody>@foreach ($imports as $import)<tr><td>{{ $import->id }}</td><td>{{ $import->status }}</td><td>{{ $import->attempts }}</td><td>{{ $import->updated_at }}</td></tr>@endforeach</tbody>
+            <tbody>@foreach ($imports as $import)<tr><td>{{ $import->id }}</td><td>{{ $import->status_label }}</td><td>{{ $import->attempts }}</td><td>{{ $import->updated_at }}</td></tr>@endforeach</tbody>
         </table>
     </section>
 @endsection

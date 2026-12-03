@@ -18,7 +18,7 @@ class StagingInventory
             throw new RuntimeException('APP_KEY fehlt.');
         }
         $tables = self::TABLES;
-        foreach (['itinerary_stops', 'booking_flight_extractions'] as $table) {
+        foreach (['itinerary_stops', 'booking_flight_extractions', 'booking_imports', 'booking_import_files'] as $table) {
             if (! Schema::hasTable($table)) {
                 continue;
             }
@@ -58,6 +58,15 @@ class StagingInventory
                 throw new RuntimeException('Dokument fehlt oder Kopien widersprechen sich; ID '.$document->id);
             }
             $result['documents'][(string) $document->id] = array_values($hashes)[0];
+        }
+
+        if (in_array('booking_import_files', $tables, true)) {
+            foreach (DB::table('booking_import_files')->whereNotNull('file_path')->cursor() as $file) {
+                $location = $storage->locate($file->file_path);
+                if (! $location || ! hash_equals($file->content_hash, $storage->checksum($location))) {
+                    throw new RuntimeException('Beleg im persönlichen Eingang fehlt oder wurde verändert. ID '.$file->id);
+                }
+            }
         }
 
         return $result;

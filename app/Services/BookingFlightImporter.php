@@ -50,12 +50,12 @@ class BookingFlightImporter
     }
 
     /** Reuse the first import response for every attached source document. */
-    public function remember(Booking $booking, array $data): void
+    public function remember(Booking $booking, array $data, ?iterable $documents = null): void
     {
         if ($booking->category !== 'flight' || ! array_key_exists('flight_segments', $data)) {
             return;
         }
-        foreach ($booking->documents()->get() as $document) {
+        foreach ($documents ?? $booking->documents()->get() as $document) {
             $path = $this->storage->locate($document->file_path);
             if ($path === null) {
                 throw new RuntimeException('Buchungsdokument wurde nicht gefunden.');

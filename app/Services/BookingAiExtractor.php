@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Booking;
-use App\Models\Document;
 use App\Models\Trip;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
@@ -105,12 +104,7 @@ class BookingAiExtractor
         return implode("\n", [
             'Extrahiere aus dem Dokument oder Screenshot eine Reisebuchung fuer TripControl.',
             'Antworte ausschliesslich mit JSON nach Schema.',
-            'Nutze nur sichtbare oder klar ableitbare Daten. Unbekannte Textfelder als leeren String liefern, unbekannte Betraege als 0.',
-            'Datumswerte immer im Format YYYY-MM-DD liefern. Wenn nur ein Buchungsdatum erkennbar ist, nutze es als start_date und end_date.',
-            'Wenn kein Zeitraum erkennbar ist, nutze das Startdatum der Reise.',
-            'Kategorie muss eine der erlaubten TripControl-Kategorien sein.',
-            'Waehrung muss CHF, EUR, USD, SEK oder NOK sein. Wenn nicht erkennbar, CHF verwenden.',
-            'payment_status nur auf paid setzen, wenn bezahlt oder Zahlung erledigt klar erkennbar ist.',
+            BookingData::extractionInstructions(),
             BookingFlightImporter::prompt(),
             'Bestehende Buchung, falls angegeben. flight_segments nur fuer diese Buchung liefern:',
             'Buchung: '.($booking?->title ?? ''),
@@ -125,45 +119,8 @@ class BookingAiExtractor
 
     private function schema(): array
     {
-        return [
-            'type' => 'object',
-            'additionalProperties' => false,
-            'properties' => [
-                'category' => ['type' => 'string', 'enum' => Booking::CATEGORIES],
-                'title' => ['type' => 'string'],
-                'provider' => ['type' => 'string'],
-                'booking_reference' => ['type' => 'string'],
-                'amount' => ['type' => 'number'],
-                'currency' => ['type' => 'string', 'enum' => Booking::CURRENCIES],
-                'start_date' => ['type' => 'string'],
-                'end_date' => ['type' => 'string'],
-                'booking_status' => ['type' => 'string', 'enum' => Booking::BOOKING_STATUSES],
-                'payment_status' => ['type' => 'string', 'enum' => Booking::PAYMENT_STATUSES],
-                'due_date' => ['type' => 'string'],
-                'cancellation_deadline' => ['type' => 'string'],
-                'notes' => ['type' => 'string'],
-                'document_title' => ['type' => 'string'],
-                'document_type' => ['type' => 'string', 'enum' => Document::TYPES],
-                'flight_segments' => BookingFlightImporter::schema(),
-            ],
-            'required' => [
-                'category',
-                'title',
-                'provider',
-                'booking_reference',
-                'amount',
-                'currency',
-                'start_date',
-                'end_date',
-                'booking_status',
-                'payment_status',
-                'due_date',
-                'cancellation_deadline',
-                'notes',
-                'document_title',
-                'document_type',
-                'flight_segments',
-            ],
-        ];
+        $fields = BookingData::extractionFields();
+
+        return ['type' => 'object', 'additionalProperties' => false, 'properties' => $fields, 'required' => array_keys($fields)];
     }
 }

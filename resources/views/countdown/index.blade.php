@@ -13,10 +13,23 @@
 @endif
 
 @section('content')
+    @if ($preview ?? false)
+        <section class="mb-5 rounded-lg border border-slate-200 bg-white p-5">
+            <h2 class="text-lg font-semibold">Empfängervorschau</h2>
+            <p class="my-2 text-sm">Die folgenden Angaben sehen Personen mit deinem öffentlichen Link.</p>
+            <form method="POST" action="{{ route('settings.countdown.save') }}" class="flex flex-wrap items-center gap-3 text-sm">
+                @csrf @method('PUT')
+                @foreach ($ids as $id)<input type="hidden" name="trip_ids[]" value="{{ $id }}">@endforeach
+                <input type="hidden" name="include_birthdays" value="{{ (int) $birthdays }}">
+                <button class="rounded-md bg-slate-950 px-4 py-2.5 font-medium text-white">{{ auth()->user()->countdown_share_token ? 'Auswahl für aktiven Link speichern' : 'Diese Auswahl per Link freigeben' }}</button>
+                <a href="{{ route('settings.index') }}#countdown" class="underline">Auswahl ändern</a>
+            </form>
+        </section>
+    @endif
     <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
             <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Countdown</p>
-            <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">Kommende Reisen & Geburtstage</h1>
+            <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">{{ ($public ?? false) ? 'Kommende Termine' : 'Kommende Reisen & Geburtstage' }}</h1>
         </div>
         @unless ($public ?? false)
             <a href="{{ route('trips.create') }}" class="inline-flex items-center justify-center rounded-md bg-slate-950 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800">Reise erstellen</a>
@@ -26,7 +39,7 @@
     @if ($countdownItems->isEmpty())
         <div class="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center">
             <h2 class="text-lg font-semibold">Keine kommenden Countdowns</h2>
-            <p class="mt-2 text-sm text-slate-600">Alle Reisen sind gestartet oder es sind noch keine Geburtstage erfasst.</p>
+            <p class="mt-2 text-sm text-slate-600">{{ ($public ?? false) ? 'Zurzeit sind keine kommenden Termine freigegeben.' : 'Alle Reisen sind gestartet oder es sind noch keine Geburtstage erfasst.' }}</p>
         </div>
     @else
         <div class="space-y-4">

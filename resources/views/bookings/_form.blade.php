@@ -29,7 +29,7 @@
             </div>
 
             <div>
-                <label for="provider" class="block text-sm font-medium text-slate-700">Provider</label>
+                <label for="provider" class="block text-sm font-medium text-slate-700">Anbieter</label>
                 <input id="provider" name="provider" value="{{ old('provider', $booking->provider) }}" class="mt-1 w-full rounded-md border-slate-300 shadow-sm focus:border-slate-900 focus:ring-slate-900">
                 @error('provider') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
             </div>
@@ -99,7 +99,7 @@
 
             <div>
                 <label for="amount" class="block text-sm font-medium text-slate-700">Betrag</label>
-                <input id="amount" name="amount" type="number" step="0.01" min="0" value="{{ old('amount', $booking->amount ?? 0) }}" required class="mt-1 w-full rounded-md border-slate-300 shadow-sm focus:border-slate-900 focus:ring-slate-900">
+                <input id="amount" name="amount" type="number" step="0.01" min="0" value="{{ old('amount', $booking->amount) }}" required class="mt-1 w-full rounded-md border-slate-300 shadow-sm focus:border-slate-900 focus:ring-slate-900">
                 @error('amount') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
             </div>
 
@@ -116,12 +116,24 @@
             <div id="deposit-field" @if (! $partiallyPaid) hidden @endif>
                 <label for="deposit_amount" class="block text-sm font-medium text-slate-700">Anzahlung in Buchungswährung</label>
                 <input id="deposit_amount" name="deposit_amount" type="number" step="0.01" min="0.01" value="{{ old('deposit_amount', $booking->deposit_amount) }}" @disabled(! $partiallyPaid) class="mt-1 w-full rounded-md border-slate-300 shadow-sm focus:border-slate-900 focus:ring-slate-900">
+                <p class="mt-1 text-xs text-slate-500">Wenn die Anzahlung unbekannt ist, bleibt der Restbetrag ungeklärt.</p>
                 @error('deposit_amount') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
             </div>
         </div>
     </section>
 
     <section class="rounded-lg border border-slate-200 bg-white p-5">
+        <fieldset data-cancellation-fields class="mb-5 space-y-3">
+            <legend class="mb-2 font-semibold">Abrechnung der Stornierung</legend>
+            @foreach (['cancellation_fee' => ['Stornogebühr', 'fee_settled', 'Gebühr beglichen'], 'refund_amount' => ['Erstattung', 'refund_received', 'Erstattung erhalten']] as $field => [$label, $flag, $flagLabel])
+                <div>
+                    <label for="{{ $field }}" class="block text-sm">{{ $label }} in Buchungswährung</label>
+                    <input type="number" min="0" step="0.01" id="{{ $field }}" name="{{ $field }}" placeholder="Ungeklärt" value="{{ old($field, $booking->$field) }}" class="rounded-md border-slate-300">
+                    <label class="ml-2 text-sm"><input type="checkbox" name="{{ $flag }}" value="1" @checked(old($flag, $booking->$flag))> {{ $flagLabel }}</label>
+                    @error($field)<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+                </div>
+            @endforeach
+        </fieldset>
         <div class="mb-5">
             <h2 class="text-base font-semibold text-slate-950">Fristen</h2>
         </div>

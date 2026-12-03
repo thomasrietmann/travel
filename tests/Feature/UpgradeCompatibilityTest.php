@@ -41,6 +41,11 @@ class UpgradeCompatibilityTest extends TestCase
             $this->assertSame($before[$table], DB::table($table)->get($columns[$table])->toJson(), $table);
         }
         $this->assertDatabaseHas('bookings', ['id' => $booking->id, 'deposit_amount' => null]);
+        $this->assertDatabaseHas('trip_user', ['trip_id' => $trip->id, 'user_id' => $shared->id, 'role' => 'editor']);
+        $this->assertEquals([$trip->id], $owner->fresh()->countdown_trip_ids);
+        $this->assertTrue($owner->fresh()->countdown_birthdays);
+        $this->get(route('countdown.public', $owner->countdown_share_token))->assertOk()->assertSeeText($trip->title);
+        $this->assertFalse($shared->fresh()->countdown_birthdays);
         $this->assertDatabaseHas('user_email_aliases', ['email' => 'legacy-alias@example.com', 'user_id' => $owner->id, 'verified_at' => null]);
         $this->assertSame('existing file bytes', Storage::disk('public')->get($document->file_path));
         $this->actingAs($shared)->get(route('documents.download', $document))->assertDownload();

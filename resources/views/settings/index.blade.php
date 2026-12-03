@@ -19,18 +19,7 @@
                 @endif
             </section>
 
-            <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 class="text-lg font-semibold text-slate-950">Geschützter Countdown-Link</h2>
-                <p class="mt-2 text-sm text-slate-600">Jeder mit diesem Link kann die Countdown-Übersicht einschließlich Reisen, geteilter Reisen und Geburtstage sehen. Deaktivieren macht vorhandene Links ungültig.</p>
-                @if ($shareUrl)
-                <div class="mt-4 flex flex-col gap-3 sm:flex-row">
-                    <a href="{{ $shareUrl }}" target="_blank" rel="noopener" class="min-w-0 flex-1 break-all rounded-md bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 hover:underline">{{ $shareUrl }}</a>
-                    <a href="{{ $shareUrl }}" target="_blank" rel="noopener" class="inline-flex items-center justify-center rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Öffnen</a>
-                </div>
-                <form method="POST" action="{{ route('settings.countdown.revoke') }}" class="mt-3">@csrf @method('DELETE')<button class="text-sm text-red-700 underline">Link deaktivieren</button></form>
-                @endif
-                <form method="POST" action="{{ route('settings.countdown.rotate') }}" class="mt-3">@csrf<button class="text-sm underline">{{ $shareUrl ? 'Link erneuern (alter Link wird ungültig)' : 'Öffentlichen Link aktivieren' }}</button></form>
-            </section>
+            @include('settings.countdown')
         </div>
 
         <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">

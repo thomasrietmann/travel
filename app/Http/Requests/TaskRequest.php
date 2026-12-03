@@ -10,7 +10,7 @@ class TaskRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user()->can('update', $this->route('trip') ?? $this->route('task'));
     }
 
     public function rules(): array

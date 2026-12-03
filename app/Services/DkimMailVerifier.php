@@ -13,7 +13,16 @@ use Dachs\MailAuth\NativeDnsDkimResolver;
 
 final class DkimMailVerifier
 {
-    public function __construct(private readonly DkimDnsResolver $dns = new NativeDnsDkimResolver) {}
+    public function __construct(private readonly ?DkimDnsResolver $dns = null) {}
+
+    public static function configurationProblem(): ?string
+    {
+        if (! class_exists(NativeDnsDkimResolver::class)) {
+            return 'Für die direkte DKIM-Prüfung fehlt das Composer-Paket dachs/mail-auth. Im Projektordner composer install mit der aktuellen composer.lock ausführen.';
+        }
+
+        return function_exists('dns_get_record') ? null : 'Die direkte DKIM-Prüfung benötigt DNS-TXT-Abfragen mit dns_get_record.';
+    }
 
     /** Verify the outer message as received, before MIME decoding or extraction. */
     public function accepts(string $from, object $headers, string $rawHeaders, Closure $readBody): bool
@@ -139,7 +148,8 @@ final class DkimMailVerifier
     private function verifySignature(array $tags, string $data, string $domain): bool
     {
         try {
-            $records = $this->dns->txt($tags['s'].'._domainkey.'.$domain);
+            $dns = $this->dns ?? new NativeDnsDkimResolver;
+            $records = $dns->txt($tags['s'].'._domainkey.'.$domain);
         } catch (\ErrorException) {
             // A resolver warning is a failed lookup. A later import can retry it.
             return false;

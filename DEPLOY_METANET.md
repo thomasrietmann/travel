@@ -156,7 +156,7 @@ Für dieses Release bevorzugt den kontrollierten Ablauf in [UPGRADE_METANET.md](
 "$TC_PHP" artisan documents:migrate-private > "$TC_BACKUP/documents-before.txt"
 ```
 
-Die Release-Migrationen ergänzen eine Dateibereinigungs-Tabelle, eine Mutex-Zeile für Mailidentitäten, `user_email_aliases.verified_at`, `imported_mails.attempts`, `bookings.deposit_amount`, die Tagesplantabelle `itinerary_stops` und die gespeicherten Flugauswertungen in `booking_flight_extractions`. MySQL-DDL ist nicht als Ganzes transaktional. Bei einer Teilmigration stoppen und den Schema-/Migrationsstand prüfen; nicht blind neu starten oder zurückrollen.
+Die Release-Migrationen ergänzen eine Dateibereinigungs-Tabelle, eine Mutex-Zeile für Mailidentitäten, `user_email_aliases.verified_at`, `imported_mails.attempts`, `bookings.deposit_amount`, die Tagesplantabelle `itinerary_stops` und die gespeicherten Flugauswertungen in `booking_flight_extractions`. Die drei Dezember-Migrationen ergänzen Stornogebühren und Erstattungen, die Tabellen für Belegentwürfe und Originaldateien sowie Freigaberollen und Countdown-Auswahl. MySQL-DDL ist nicht als Ganzes transaktional. Bei einer Teilmigration stoppen und den Schema-/Migrationsstand prüfen; nicht blind neu starten oder zurückrollen.
 
 `documents:migrate-private` ist standardmässig eine Inventarisierung. Nur nach erfolgreichem Inventar, genügend Speicherplatz und während der Schreibpause:
 
@@ -200,7 +200,7 @@ Vor Öffnung über einen zeitlich begrenzten Wartungs-Bypass oder eine abgeschir
 3. Als Mitbenutzer erlaubte Bearbeitung testen; Löschen der Reise und Freigabeverwaltung bleiben dem Eigentümer vorbehalten.
 4. Ein ausdrücklich angelegtes Testdokument hochladen, ersetzen, herunterladen und löschen. Originalbestand nicht als Testobjekt verwenden.
 5. Mobilmenü, Datumseingaben, Dateiimport-Auswahl, lokale Assets und Browser-Konsole auf CSP-Fehler prüfen.
-6. Countdown-Bestandslink prüfen; mit einem Testkonto Rotation/Widerruf testen. Kein automatischer Tokenwechsel beim Update.
+6. Auswahl eines Countdown-Bestandslinks mit der Empfängervorschau vergleichen und eine bestehende Reisefreigabe auf Bearbeitungszugriff prüfen; mit einem Testkonto Rotation/Widerruf testen. Kein automatischer Tokenwechsel beim Update.
 7. SMTP-Bestätigung an eigenes Testpostfach senden, angemeldet bestätigen, falsches Konto/abgelaufenen Link ablehnen.
 8. Benutzer-/Datensatzanzahlen und Dokumentinventare mit dem Backup vergleichen (nur ausdrücklich erzeugte Testdaten dürfen abweichen).
 
@@ -225,7 +225,7 @@ TripControl prüft die äußere Nachricht mit dem öffentlichen DKIM-Schlüssel 
 1. Exakte authserv-id und tatsächlich gesetztes Headerformat aus dem Empfangspostfach feststellen. Die momentane konservative Prüfung erwartet z. B. `Authentication-Results: mx.example.test; dmarc=pass header.from=example.com`; andere Prüfmethoden dürfen in getrennten Semikolon-Abschnitten stehen. Kommentare/abweichende DMARC-Formate werden zurückgewiesen und benötigen eine gezielte, getestete Parseranpassung.
 2. Echte positive und manipulierte negative Beispielmails verwenden. Die Beispiele ausserhalb des Webroots aufbewahren und danach entfernen. Keine Kundenmails ins Repository kopieren.
 3. Erst in der Testkonfiguration `MAIL_IMPORT_AUTHSERV_IDS=EXAKTE-ID` und `MAIL_IMPORT_AUTH_RESULTS_TRUSTED=true` setzen, `config:clear` und `php artisan mail:check-sender /privater/pfad/beispiel.eml` mit dem PHP der Installation ausführen. Eine manipulierte Nachricht mit gefälschtem Header muss abgelehnt werden. Der lokale Dateitest ersetzt den Test der vorgeschalteten Mailserverbereinigung nicht.
-4. Nach bestandener Absenderprüfung im Testsystem `MAIL_IMPORT_ENABLED=true` setzen und `config:clear` mit dem PHP der Installation ausführen. Für IMAP `/ssl` mit Zertifikatsprüfung und die vorhandenen Einstellungen für Empfänger und Zugangsdaten verwenden. Eine eigene weitergeleitete Testmail eines bestätigten Benutzers importieren. Eigentümer, Reisezuordnung und Dokument prüfen und den Import zur Duplikatprüfung wiederholen.
+4. Nach bestandener Absenderprüfung im Testsystem `MAIL_IMPORT_ENABLED=true` setzen und `config:clear` mit dem PHP der Installation ausführen. Für IMAP `/ssl` mit Zertifikatsprüfung und die vorhandenen Einstellungen für Empfänger und Zugangsdaten verwenden. Eine eigene weitergeleitete Testmail eines bestätigten Benutzers importieren. Im persönlichen Belegeingang Original und Zielreise prüfen. Nach «Beleg übernehmen» die gespeicherte Buchung mit Dokument öffnen und den Postfachabruf zur Duplikatprüfung wiederholen.
 5. In der produktiven `.env` die für das Empfangspostfach bestätigte Kennung in `MAIL_IMPORT_AUTHSERV_IDS` eintragen. Sie steht im vom Empfangsserver gesetzten `Authentication-Results` vor dem ersten Semikolon. Nach bestätigter Headerbereinigung `MAIL_IMPORT_AUTH_RESULTS_TRUSTED=true` und `MAIL_IMPORT_ENABLED=true` setzen. Mit dem PHP der Installation `artisan config:clear` und `artisan deployment:check --mail` ausführen. Anschliessend den Plesk-Cron mit `PHP83 /absoluter/projektpfad/cron-mail-import.php --limit=1` wieder aktivieren.
 
 Für die Rückkehr im Produktivsystem `MAIL_IMPORT_AUTH_MODE=authserv` zusammen mit den bestätigten Werten setzen und `config:clear` mit dem PHP der Installation ausführen. Fehlerhafte Nachrichten bleiben zur Klärung ungelesen im Postfach.

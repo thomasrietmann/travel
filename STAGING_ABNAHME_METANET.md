@@ -178,7 +178,7 @@ Für den vollständigen Import zusätzlich Besitz der eigenen From-Adresse in St
 "$TC_PHP" artisan mail:import --limit=1
 ```
 
-Eigentümer, Reise, Buchung, privates Dokument und Dateihash prüfen. Dieselbe erfolgreiche Testmail gezielt wieder ungelesen setzen, erneut `--limit=1` ausführen: keine zweite Buchung/Datei. Im Testpostfach darf keine andere wartende Mail liegen. Einen kontrollierten Fehler mit einer eigenen Testmail auslösen: Nachricht bleibt ungelesen, keine halben Buchungen/Dokumente; Retry erst nach Korrektur. Alte produktive Import-IDs oder Postfachflags niemals ändern. Keine fremden Mails kopieren/importieren.
+Im persönlichen Belegeingang den Originalbeleg und die vorgeschlagene Reise prüfen. Vor der Bestätigung darf keine neue Buchung erscheinen. «Beleg übernehmen» ausführen und Eigentümer, Reise, Buchung, privates Dokument und Dateihash prüfen. Dieselbe erfolgreiche Testmail gezielt wieder ungelesen setzen, erneut `--limit=1` ausführen: keine zweite Buchung/Datei. Im Testpostfach darf keine andere wartende Mail liegen. Einen kontrollierten Fehler mit einer eigenen Testmail auslösen: Nachricht bleibt ungelesen, keine halben Buchungen/Dokumente; Retry erst nach Korrektur. Alte produktive Import-IDs oder Postfachflags niemals ändern. Keine fremden Mails kopieren/importieren.
 
 Nach Abnahme: Staging-Import wieder deaktivieren, AI-Schlüssel entfernen, normale Mail auf `array`, Test-Cronjobs weiterhin aus. Private EMLs und Testdaten gemäss vereinbarter Frist entfernen; Backup/Evidenz bis zur Entscheidung geschützt erhalten. Ohne Headervertrauen bleibt die Mailabnahme offen, auch wenn SMTP/IMAP-Verbindungen funktionieren.
 

@@ -30,7 +30,7 @@ Artisan::command('mail:import {--limit= : Maximale Anzahl Mails fuer diesen Lauf
 
     $logger->info('Email-Import per Artisan wurde abgeschlossen.', $stats);
 
-    $this->info("{$stats['imported']} Mails importiert.");
+    $this->info("{$stats['imported']} Mails zur Prüfung bereitgestellt.");
     $this->info("{$stats['ignored']} Mails ignoriert.");
 
     if ($stats['failed'] > 0) {

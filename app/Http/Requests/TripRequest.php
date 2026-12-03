@@ -10,7 +10,7 @@ class TripRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return ! $this->route('trip') || $this->user()->can('update', $this->route('trip'));
     }
 
     public function rules(): array
@@ -24,5 +24,10 @@ class TripRequest extends FormRequest
             'status' => ['required', Rule::in(Trip::STATUSES)],
             'notes' => ['nullable', 'string'],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['end_date.after_or_equal' => 'Das Ende liegt vor dem Beginn. Bitte prüfe beide Reisedaten.'];
     }
 }

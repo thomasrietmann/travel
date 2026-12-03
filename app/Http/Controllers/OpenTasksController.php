@@ -11,7 +11,7 @@ class OpenTasksController extends Controller
     public function __invoke(Request $request): View
     {
         $tasks = Task::query()
-            ->with('trip')
+            ->with('trip.sharedUsers')
             ->where('status', 'open')
             ->whereHas('trip', fn ($query) => $query->visibleTo($request->user()))
             ->get()

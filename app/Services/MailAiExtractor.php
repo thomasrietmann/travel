@@ -2,8 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Booking;
-use App\Models\Document;
 use App\Models\Trip;
 use App\Models\User;
 use Illuminate\Support\Str;
@@ -104,18 +102,7 @@ class MailAiExtractor
 
     private function prompt(User $user, string $subject, string $body): string
     {
-        $trips = $user->trips()
-            ->get(['id', 'title', 'destination', 'start_date', 'end_date', 'type', 'status'])
-            ->merge($user->sharedTrips()->get([
-                'trips.id',
-                'trips.title',
-                'trips.destination',
-                'trips.start_date',
-                'trips.end_date',
-                'trips.type',
-                'trips.status',
-            ]))
-            ->unique('id')
+        $trips = Trip::query()->editableBy($user)->get(['id', 'title', 'destination', 'start_date', 'end_date', 'type', 'status'])
             ->sortBy(fn (Trip $trip): string => $trip->start_date?->toDateString() ?? '9999-12-31')
             ->map(fn (Trip $trip): string => implode(' | ', [
                 'ID '.$trip->id,
@@ -138,10 +125,7 @@ class MailAiExtractor
             'Wenn Ort oder Titel passen, das Jahr oder der Zeitraum aber nicht zur bestehenden Reise passt, setze trip_id auf 0 und liefere Daten fuer eine neue Reise.',
             'Wenn in der Mail ein explizites Jahr steht, darf dieses nicht durch ein aehnliches bestehendes Reiseziel aus einem anderen Jahr ersetzt werden.',
             'Wenn keine bestehende Reise passt, setze trip_id auf 0 und liefere saubere Daten fuer eine neue Reise.',
-            'Nutze nur sichtbare oder klar ableitbare Daten. Unbekannte Textfelder als leeren String liefern, unbekannte Betraege als 0.',
-            'Datumswerte immer als YYYY-MM-DD. Wenn nur ein Datum erkennbar ist, nutze es als Start- und Enddatum.',
-            'Waehrung muss CHF, EUR, USD, SEK oder NOK sein. Wenn nicht erkennbar, CHF verwenden.',
-            'payment_status nur auf paid setzen, wenn bezahlt oder Zahlung erledigt klar erkennbar ist.',
+            BookingData::extractionInstructions(),
             BookingFlightImporter::prompt(),
             'Empfangsadresse: '.config('mail_import.recipient'),
             'Bestehende Reisen:',
@@ -154,63 +138,19 @@ class MailAiExtractor
 
     private function schema(): array
     {
-        return [
-            'type' => 'object',
-            'additionalProperties' => false,
-            'properties' => [
-                'trip_id' => ['type' => 'integer'],
-                'trip_title' => ['type' => 'string'],
-                'trip_type' => ['type' => 'string', 'enum' => Trip::TYPES],
-                'trip_destination' => ['type' => 'string'],
-                'trip_start_date' => ['type' => 'string'],
-                'trip_end_date' => ['type' => 'string'],
-                'trip_status' => ['type' => 'string', 'enum' => Trip::STATUSES],
-                'trip_notes' => ['type' => 'string'],
-                'create_booking' => ['type' => 'boolean'],
-                'category' => ['type' => 'string', 'enum' => Booking::CATEGORIES],
-                'title' => ['type' => 'string'],
-                'provider' => ['type' => 'string'],
-                'booking_reference' => ['type' => 'string'],
-                'amount' => ['type' => 'number'],
-                'currency' => ['type' => 'string', 'enum' => Booking::CURRENCIES],
-                'start_date' => ['type' => 'string'],
-                'end_date' => ['type' => 'string'],
-                'booking_status' => ['type' => 'string', 'enum' => Booking::BOOKING_STATUSES],
-                'payment_status' => ['type' => 'string', 'enum' => Booking::PAYMENT_STATUSES],
-                'due_date' => ['type' => 'string'],
-                'cancellation_deadline' => ['type' => 'string'],
-                'notes' => ['type' => 'string'],
-                'document_title' => ['type' => 'string'],
-                'document_type' => ['type' => 'string', 'enum' => Document::TYPES],
-                'flight_segments' => BookingFlightImporter::schema(),
-            ],
-            'required' => [
-                'trip_id',
-                'trip_title',
-                'trip_type',
-                'trip_destination',
-                'trip_start_date',
-                'trip_end_date',
-                'trip_status',
-                'trip_notes',
-                'create_booking',
-                'category',
-                'title',
-                'provider',
-                'booking_reference',
-                'amount',
-                'currency',
-                'start_date',
-                'end_date',
-                'booking_status',
-                'payment_status',
-                'due_date',
-                'cancellation_deadline',
-                'notes',
-                'document_title',
-                'document_type',
-                'flight_segments',
-            ],
+        $fields = [
+            'trip_id' => ['type' => 'integer'],
+            'trip_title' => ['type' => 'string'],
+            'trip_type' => ['type' => 'string', 'enum' => Trip::TYPES],
+            'trip_destination' => ['type' => 'string'],
+            'trip_start_date' => ['type' => 'string'],
+            'trip_end_date' => ['type' => 'string'],
+            'trip_status' => ['type' => 'string', 'enum' => Trip::STATUSES],
+            'trip_notes' => ['type' => 'string'],
+            'create_booking' => ['type' => 'boolean'],
+            ...BookingData::extractionFields(),
         ];
+
+        return ['type' => 'object', 'additionalProperties' => false, 'properties' => $fields, 'required' => array_keys($fields)];
     }
 }

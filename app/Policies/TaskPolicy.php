@@ -9,7 +9,7 @@ class TaskPolicy
 {
     public function update(User $user, Task $task): bool
     {
-        return $task->trip->isAccessibleBy($user);
+        return $task->trip->isEditableBy($user);
     }
 
     public function delete(User $user, Task $task): bool

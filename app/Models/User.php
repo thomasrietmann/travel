@@ -36,6 +36,8 @@ class User extends Authenticatable implements MustVerifyEmail
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_admin' => 'boolean',
+            'countdown_trip_ids' => 'array',
+            'countdown_birthdays' => 'boolean',
         ];
     }
 
@@ -51,7 +53,7 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function sharedTrips(): BelongsToMany
     {
-        return $this->belongsToMany(Trip::class)->withTimestamps();
+        return $this->belongsToMany(Trip::class)->withPivot('role')->withTimestamps();
     }
 
     public function emailAliases(): HasMany

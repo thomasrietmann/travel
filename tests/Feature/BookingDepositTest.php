@@ -13,7 +13,7 @@ class BookingDepositTest extends TestCase
         config(['exchange.rates_to_chf.EUR' => 0.915]);
         $trip = Trip::factory()->create();
         $this->actingAs($trip->user);
-        Booking::factory()->for($trip)->create(['currency' => 'CHF', 'amount' => 30, 'payment_status' => 'unpaid']);
+        Booking::factory()->for($trip)->create(['currency' => 'CHF', 'amount' => 30, 'booking_status' => 'confirmed', 'payment_status' => 'unpaid']);
         $data = [
             'title' => 'Hotel', 'category' => 'hotel', 'booking_status' => 'confirmed',
             'amount' => '160.00', 'currency' => 'EUR', 'payment_status' => 'partially_paid',
@@ -54,6 +54,9 @@ class BookingDepositTest extends TestCase
                 ->assertSessionHasErrors('deposit_amount');
         }
         $this->assertNull($booking->refresh()->deposit_amount);
-        $this->assertSame(75.50, $trip->open_amount_chf);
+        $this->assertNull($booking->open_amount);
+        $this->assertSame(0.0, $trip->open_amount_chf);
+        $this->assertSame(0.0, $trip->paid_amount_chf);
+        $this->assertSame(1, $trip->unclear_balances->count());
     }
 }

@@ -42,7 +42,7 @@ Die CI-Matrix in `.github/workflows/tests.yml` prüft PHP **8.3.21 und 8.3.36**,
 
 ## Architektur
 
-An LEG orientiert: kleine Controller, FormRequests, Policies, fachliche Dienste, lokale Assets und Cron statt dauerhaft laufender Worker. TripControl behält seine vorhandenen Tabellen, bcrypt-Passwörter und Freigaberegeln.
+An LEG orientiert: kleine Controller, FormRequests, Policies, fachliche Dienste, lokale Assets und Cron statt dauerhaft laufender Worker. Bestehende Konten behalten ihre bcrypt-Passwörter und bisherige Reisefreigaben ihre Bearbeitungsrechte. Neue Kontofreigaben bieten «Kann lesen» und «Kann bearbeiten». Beim öffentlichen Countdown bestimmt die bestätigte Empfängervorschau, welche Reisen und Geburtstage sichtbar sind.
 
 - `DocumentStorage` bündelt private Uploads, Prüfsummen, Transaktionskompensation, alte Lesepfade und vorgemerkte Bereinigung.
 - `BookingData` vereinheitlicht Validierung und Normalisierung manueller und importierter Buchungen.
@@ -53,9 +53,9 @@ An LEG orientiert: kleine Controller, FormRequests, Policies, fachliche Dienste,
 
 ## AI- und Mailimport
 
-Ein gesetzter `OPENAI_API_KEY` aktiviert die bestehende AI-Auswertung. Der Webimport verarbeitet bis zu drei Dateien à 10 MiB. Ohne API-Schlüssel bleiben manuelle Buchungen verfügbar. Erfolgreiche Buchungen bleiben auch bei fehlgeschlagener Zusammenfassung erhalten.
+Ein gesetzter `OPENAI_API_KEY` aktiviert die Belegerkennung. Auf der Reiseseite lassen sich bis zu drei Dateien à 10 MiB zur Prüfung einlesen. «Manuell erfassen» und «Nur als Dokument ablegen» stehen unabhängig davon zur Verfügung. Webbelege und authentifizierte Weiterleitungen erscheinen im persönlichen Belegeingang. Dort lassen sich Original, Daten, Gesamtpreis und Anzahlung prüfen. Bei überlappenden Reisen wählt der Absender die Zielreise. «Beleg übernehmen» speichert die geprüfte Buchung, aktualisiert eine gewählte Buchung, hängt den Beleg an oder legt ihn als Reisedokument ab.
 
-Neue AI- und Mailimporte lesen Flugteilstrecken im gleichen Auswertungsschritt mit aus. Hinflug, Rückflug und Umstiege werden mit lokalen Abflug-/Ankunftsdaten, Uhrzeiten und IANA-Zeitzonen im Tagesplan gespeichert. Bei bestehenden Flugbuchungen unter **Buchung bearbeiten → Flugstrecken im Tagesplan** oder **Ohne Tageszuordnung** die Aktion **Flugstrecken aus Dokumenten lesen** verwenden. Als Grundlage dienen die bei dieser Buchung hinterlegten PDFs oder Bilder.
+Neue AI- und Mailimporte lesen Flugteilstrecken im gleichen Auswertungsschritt mit aus. Wer die vorgeschlagenen Strecken bei «Beleg übernehmen» bestätigt, übernimmt Hinflug, Rückflug und Umstiege mit lokalen Abflug-/Ankunftsdaten, Uhrzeiten und IANA-Zeitzonen in den Tagesplan. Bei bestehenden Flugbuchungen unter **Buchung bearbeiten → Flugstrecken im Tagesplan** oder **Ohne Tageszuordnung** die Aktion **Flugstrecken aus Dokumenten lesen** verwenden. Als Grundlage dienen die bei dieser Buchung hinterlegten PDFs oder Bilder.
 
 Die Tabelle `booking_flight_extractions` speichert den Dateiinhalt-Hash und das Auswertungsergebnis dauerhaft pro Buchung. Erfolgreiche Auswertungen, leere Ergebnisse und Angaben mit manuellem Prüfbedarf werden bei späteren Klicks wiederverwendet. Manuell bearbeitete oder entfernte Teilstrecken bleiben bei erneuter Prüfung derselben Unterlagen erhalten. Neue Dateiinhhalte können eine neue Auswertung auslösen. Fehlgeschlagene API-Aufrufe benötigen eine gezielte Wiederholung über die entsprechende Aktion. Gespeicherte Antworten lassen sich nach einer Unterbrechung ohne weiteren OpenAI-Aufruf übernehmen. Eine offene Auswertung mit ungewissem Ergebnis bleibt zur manuellen Klärung gespeichert.
 

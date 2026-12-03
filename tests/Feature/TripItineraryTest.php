@@ -48,7 +48,7 @@ class TripItineraryTest extends TestCase
         $this->assertSame(['Flug A', 'Flug B'], $flights['days']['2027-06-08']->pluck('title')->all());
         $this->assertSame(['Hin- und Rückflug'], collect($flights['unplaced'])->pluck('booking.title')->all());
         $this->assertDatabaseCount('itinerary_stops', 0);
-        $this->assertSame(1000.0, $trip->total_amount_chf);
+        $this->assertSame(900.0, $trip->total_amount_chf); // The cancelled booking is settled separately.
     }
 
     public function test_multiple_legs_of_one_booking_use_their_local_dates_times_and_one_price(): void

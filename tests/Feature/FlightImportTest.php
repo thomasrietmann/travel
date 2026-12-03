@@ -14,10 +14,13 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Tests\Support\ConfirmsBookingImports;
 use Tests\TestCase;
 
 class FlightImportTest extends TestCase
 {
+    use ConfirmsBookingImports;
+
     private function flight(): Booking
     {
         $trip = Trip::factory()->create(['title' => 'CoasterTrip 2027', 'start_date' => '2027-06-06', 'end_date' => '2027-06-15']);
@@ -218,7 +221,11 @@ class FlightImportTest extends TestCase
         $this->mock(TripSummaryGenerator::class)->shouldReceive('regenerate')->once()->andReturnNull();
         $this->actingAs($trip->user)->post(route('trips.bookings.import', $trip), [
             'booking_documents' => [UploadedFile::fake()->createWithContent('swiss.pdf', "%PDF-1.4\nSwiss ticket")],
-        ])->assertRedirect(route('trips.show', $trip));
+        ])->assertRedirect(route('imports.show', \App\Models\BookingImport::sole()));
+        $this->assertDatabaseCount('bookings', 1);
+        $this->assertDatabaseCount('itinerary_stops', 0);
+        $this->get(route('imports.show', \App\Models\BookingImport::sole()))->assertOk()->assertSeeText('LX 18');
+        $this->confirmDraft($trip);
         $imported = $trip->bookings()->latest('id')->firstOrFail();
         $this->assertSame(2, $imported->stops()->count());
         $this->assertSame('completed', $imported->flightExtractions()->sole()->status);

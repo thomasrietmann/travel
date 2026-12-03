@@ -16,3 +16,11 @@
 .itinerary-day[open] > summary::after { transform: rotate(225deg); }
 .itinerary-day[open] > summary { background: #f8fafc; }
 .itinerary-day[open] > summary .day-preview { display: none; }
+
+@media (max-width: 639px) {
+    .booking-list, .booking-list tbody { display: block; }
+    .booking-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .booking-list tr { display: grid; gap: .3rem; padding: 1rem; }
+    .booking-list td { display: block; min-width: 0; padding: 0; overflow-wrap: anywhere; }
+    .booking-list td:empty { display: none; }
+}

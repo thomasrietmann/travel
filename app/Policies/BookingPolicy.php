@@ -9,7 +9,7 @@ class BookingPolicy
 {
     public function update(User $user, Booking $booking): bool
     {
-        return $booking->trip->isAccessibleBy($user);
+        return $booking->trip->isEditableBy($user);
     }
 
     public function delete(User $user, Booking $booking): bool

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ProcessLockBusy;
 use RuntimeException;
 
 class ProcessLock
@@ -19,7 +20,7 @@ class ProcessLock
         }
         try {
             if (! flock($handle, LOCK_EX | LOCK_NB)) {
-                throw new RuntimeException('Dieser Vorgang läuft bereits.');
+                throw new ProcessLockBusy('Dieser Vorgang läuft bereits.');
             }
 
             return $callback();

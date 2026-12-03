@@ -12,10 +12,13 @@ use Dachs\MailAuth\ArrayDkimDnsResolver;
 use Dachs\MailAuth\DkimDnsResolver;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\FakeMailbox;
+use Tests\Support\ConfirmsBookingImports;
 use Tests\TestCase;
 
 class MailDkimImportTest extends TestCase
 {
+    use ConfirmsBookingImports;
+
     private array $fixture;
 
     private FakeMailbox $mailbox;
@@ -45,11 +48,14 @@ class MailDkimImportTest extends TestCase
     }
 
     #[DataProvider('signingKeys')]
-    public function test_forward_imports_automatically_with_a_full_domain_aligned_signature(string $key): void
+    public function test_forward_creates_one_private_draft_with_a_full_domain_aligned_signature(string $key): void
     {
         $this->mailbox->raw = $this->fixture['signatures'][$key].$this->fixture['headers'];
         $this->mock(MailAiExtractor::class)->shouldReceive('extract')->once()->andReturn(['trip_id' => $this->trip->id, 'title' => 'Ticket']);
         $this->artisan('mail:import', ['--limit' => 1])->assertSuccessful();
+        $this->assertDatabaseHas('imported_mails', ['status' => 'review', 'user_id' => $this->trip->user_id]);
+        $this->assertDatabaseCount('bookings', 0);
+        $this->confirmDraft($this->trip);
         $this->assertDatabaseHas('imported_mails', ['status' => 'imported', 'user_id' => $this->trip->user_id]);
         $this->assertDatabaseHas('bookings', ['trip_id' => $this->trip->id, 'title' => 'Ticket']);
         $this->assertSame(1, $this->mailbox->seen);
@@ -109,6 +115,19 @@ class MailDkimImportTest extends TestCase
         $this->mailbox->size = 26 * 1024 * 1024;
         $this->assertSame(1, app(IncomingMailImporter::class)->import()['failed']);
         $this->assertSame(0, $this->mailbox->reads);
+        $this->assertSame(0, $this->mailbox->seen);
+    }
+
+    public function test_an_unchanged_blocked_mail_waits_fifteen_minutes_after_each_attempt(): void
+    {
+        $this->mailbox->raw = $this->fixture['headers'];
+        $this->mock(MailAiExtractor::class)->shouldNotReceive('extract');
+        $importer = app(IncomingMailImporter::class);
+        $this->assertSame(1, $importer->import(1)['failed']);
+        $this->travel(16)->minutes();
+        $this->assertSame(1, $importer->import(1)['failed']);
+        $this->travel(1)->minute();
+        $this->assertSame(1, $importer->import(1)['deferred']);
         $this->assertSame(0, $this->mailbox->seen);
     }
 

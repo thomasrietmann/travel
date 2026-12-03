@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\DkimMailVerifier;
 use App\Services\TrustedMailSender;
 use Illuminate\Console\Command;
 
@@ -13,6 +14,11 @@ class CheckMailSender extends Command
 
     public function handle(TrustedMailSender $sender): int
     {
+        if (config('mail_import.auth_mode') === 'dkim' && ($problem = DkimMailVerifier::configurationProblem()) !== null) {
+            $this->error($problem);
+
+            return self::FAILURE;
+        }
         if (! function_exists('imap_rfc822_parse_headers')) {
             $this->error('IMAP-Erweiterung fehlt.');
 

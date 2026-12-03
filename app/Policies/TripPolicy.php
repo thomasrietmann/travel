@@ -14,7 +14,7 @@ class TripPolicy
 
     public function update(User $user, Trip $trip): bool
     {
-        return $this->view($user, $trip);
+        return $trip->isEditableBy($user);
     }
 
     public function delete(User $user, Trip $trip): bool
