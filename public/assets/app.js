@@ -206,16 +206,43 @@ document.querySelectorAll('[data-copy-to-end-date]').forEach((startDate) => {
     checkRange();
 });
 
-document.querySelectorAll('[data-mobile-menu-button]').forEach((button) => {
-            const menu = document.querySelector('[data-mobile-menu]');
+const accountMenu = document.querySelector('.account-menu');
+if (accountMenu) {
+    document.addEventListener('click', (event) => {
+        if (!accountMenu.contains(event.target)) accountMenu.open = false;
+    });
+    accountMenu.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            accountMenu.open = false;
+            accountMenu.querySelector('summary').focus();
+        }
+    });
+}
 
-            button.addEventListener('click', () => {
-                const isOpen = !menu.classList.contains('hidden');
-
-                menu.classList.toggle('hidden', isOpen);
-                button.setAttribute('aria-expanded', String(!isOpen));
-            });
+const tripWorkspace = document.querySelector('[data-trip-workspace]');
+if (tripWorkspace) {
+    const sectionLinks = tripWorkspace.querySelectorAll('[data-trip-link]');
+    // Native links also work on the server. With JavaScript, keep unfinished form input when switching sections.
+    sectionLinks.forEach((link) => link.setAttribute('href', link.hash));
+    const showLocation = () => {
+        const target = document.getElementById(window.location.hash.slice(1));
+        const pane = target?.closest('[data-trip-pane]') || tripWorkspace.querySelector('[data-default]');
+        sectionLinks.forEach((link) => {
+            if (link.dataset.tripLink === pane.dataset.tripPane) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
         });
+        if (target && pane.contains(target)) {
+            let detail = target.closest('details');
+            while (detail) {
+                detail.open = true;
+                detail = detail.parentElement.closest('details');
+            }
+        }
+    };
+    showLocation();
+    window.addEventListener('hashchange', showLocation);
+    window.addEventListener('pageshow', showLocation);
+}
 
 document.querySelectorAll('[data-booking-import-form]').forEach((form) => {
     const input = form.querySelector('[data-booking-file-input]');

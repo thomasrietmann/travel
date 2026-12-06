@@ -1,4 +1,4 @@
-<section id="countdown" class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+<section id="countdown" class="surface p-6">
     <h2 class="text-lg font-semibold">Öffentlicher Countdown-Link</h2>
     <p class="mt-2 text-sm text-slate-600">Jeder mit dem Link sieht Titel, Ziel und Zeitraum der ausgewählten Reisen. Geburtstage teilen zusätzlich Namen, Datum und Alter.</p>
     @php

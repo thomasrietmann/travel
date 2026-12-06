@@ -31,13 +31,15 @@ class BookingController extends Controller
     {
         $this->authorize('update', $trip);
 
-        $this->storage->transaction(function () use ($request, $trip): void {
+        $booking = $this->storage->transaction(function () use ($request, $trip): Booking {
             $booking = $trip->bookings()->create($this->bookingData($request));
             $this->storeDocument($request, $trip, $booking);
+
+            return $booking;
         });
         $this->regenerateSummary($summaryGenerator, $trip);
 
-        return redirect()->route('trips.show', $trip)->with('status', 'Buchung wurde erstellt.');
+        return redirect()->route('trips.show', $trip)->withFragment('booking-'.$booking->id)->with('status', 'Buchung wurde erstellt.');
     }
 
     public function edit(Booking $booking): View
@@ -60,7 +62,7 @@ class BookingController extends Controller
             $this->storeDocument($request, $booking->trip, $booking);
         });
 
-        return redirect()->route('trips.show', $booking->trip)->with('status', 'Buchung wurde aktualisiert.');
+        return redirect()->route('trips.show', $booking->trip)->withFragment('booking-'.$booking->id)->with('status', 'Buchung wurde aktualisiert.');
     }
 
     public function destroy(Booking $booking): RedirectResponse
@@ -70,7 +72,7 @@ class BookingController extends Controller
         $trip = $booking->trip;
         $booking->delete();
 
-        return redirect()->route('trips.show', $trip)->with('status', 'Buchung wurde geloescht.');
+        return redirect()->route('trips.show', $trip)->withFragment('bookings')->with('status', 'Buchung wurde gelöscht.');
     }
 
     private function bookingData(BookingRequest $request): array

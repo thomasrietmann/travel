@@ -1,7 +1,7 @@
 @php
     $range = $trip->planningDates();
 @endphp
-<section id="tagesplan" aria-labelledby="plan-heading" class="mb-8 scroll-mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+<section id="tagesplan" tabindex="-1" aria-labelledby="plan-heading" class="surface overflow-hidden">
     <header class="flex flex-wrap items-center justify-between gap-3 px-4 pb-4 pt-5 sm:px-6">
         <h2 id="plan-heading" class="text-xl font-semibold tracking-tight">Tagesplan</h2>
         @if ($canEdit)
@@ -83,7 +83,7 @@
                         $stop = $event['stop'];
                         $flight = ($booking?->category ?? $stop?->planning_category) === 'flight';
                     @endphp
-                    <li class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-4">
+                    <li class="grid min-w-0 grid-cols-1 items-baseline gap-y-1 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-4">
                         <div class="col-start-1 row-start-1 min-w-0 break-words text-xs leading-5 text-slate-600">
                             <span class="font-semibold text-slate-700">{{ $event['label'] }}{{ $stop?->planning_category ? ' · geplant' : '' }}</span>
                             @if ($event['time'])
@@ -92,7 +92,7 @@
                                 <span class="ml-1 sm:ml-0 sm:block">Uhrzeit offen</span>
                             @endif
                         </div>
-                        <div class="col-span-2 row-start-2 min-w-0 break-words sm:col-span-1 sm:col-start-2 sm:row-start-1">
+                        <div class="min-w-0 break-words sm:col-start-2 sm:row-start-1">
                             <p class="font-semibold text-slate-950">
                                 @if ($booking)
                                     <a href="{{ $canEdit ? route('bookings.edit', $booking) : route('trips.show', [$trip, 'liste' => 1]).'#booking-'.$booking->id }}" class="hover:underline">{{ $event['title'] }}</a>
@@ -126,7 +126,7 @@
                                 @endforeach
                             @endif
                         </div>
-                        <div class="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 text-xs sm:col-start-3 sm:flex-col sm:items-end sm:text-sm">
+                        <div class="event-actions flex flex-wrap items-center gap-x-4 text-sm sm:col-start-3 sm:row-start-1 sm:flex-col sm:items-end">
                             @if ($canEdit && $stop)
                                 <a href="{{ route('trips.stops.edit', [$trip, $stop]) }}" class="py-1 font-medium text-slate-700 hover:underline">Bearbeiten</a>
                                 @if ($stop->kind === 'drive')
@@ -162,7 +162,11 @@
     @endforeach
 
     @if ($plan['days']->isEmpty())
-        <p class="border-t border-slate-200 px-4 py-5 text-sm text-slate-600 sm:px-6">{{ $flightsOnly ? 'Noch keine Flüge mit festem Reisetag.' : 'Noch keine Einträge mit festem Reisetag.' }}</p>
+        <p class="border-t border-slate-200 px-4 py-5 text-sm text-slate-600 sm:px-6">{{ $flightsOnly ? 'Noch keine Flüge mit festem Reisetag.' : 'Noch keine Einträge mit festem Reisetag.' }}
+            @if ($canEdit && ! $flightsOnly && $trip->bookings->isEmpty())
+                <a class="text-link mt-2 block" href="#bookings">Erste Buchung hinzufügen</a>
+            @endif
+        </p>
     @endif
 
     @if ($plan['unplaced'])

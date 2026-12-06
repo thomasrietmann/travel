@@ -1,18 +1,11 @@
 @extends('layouts.app')
 
+@section('title', 'Belegeingang')
+
 @section('content')
-    <h1 class="text-3xl font-semibold tracking-tight">Mein Belegeingang</h1>
-    <section class="my-5 rounded-lg border border-slate-200 bg-white p-5">
-        <h2 class="font-semibold">Buchungsbestätigung per E-Mail</h2>
-        @if (config('mail_import.enabled'))
-            <p class="mt-2 text-sm">Leite die Mail von einer bestätigten Adresse an <strong>{{ config('mail_import.recipient') }}</strong> weiter (An oder Cc).</p>
-            <p class="mt-1 text-sm">Deine Login-Adresse ist {{ auth()->user()->hasVerifiedEmail() ? 'bestätigt' : 'noch unbestätigt' }}. <a href="{{ route('settings.index') }}" class="underline">Absenderadressen verwalten</a></p>
-        @else
-            <p class="mt-2 text-sm">Der Mailimport ist zurzeit deaktiviert. Du kannst Belege direkt in deiner Reise hinzufügen.</p>
-        @endif
-    </section>
+    <header class="page-heading"><h1>Mein Belegeingang</h1></header>
     @if (session('import_results'))
-        <section class="mb-5 rounded-lg border border-slate-200 bg-white p-5" role="status">
+        <section class="mb-5 surface p-5" role="status">
             <h2 class="font-semibold">Ergebnis der Dateiauswahl</h2>
             @foreach (session('import_results') as $result)
                 <p class="mt-2 text-sm">{{ $result['name'] }} · {{ $result['message'] }}
@@ -21,7 +14,7 @@
             @endforeach
         </section>
     @endif
-    <section class="rounded-lg border border-slate-200 bg-white p-5">
+    <section class="surface p-5">
         <h2 class="text-lg font-semibold">Meine Belege</h2>
         <ul class="divide-y divide-slate-100">
             @forelse ($imports as $draft)
@@ -35,13 +28,22 @@
                     </span>
                 </li>
             @empty
-                <li class="py-3 text-sm text-slate-600">Hier erscheinen deine hochgeladenen und weitergeleiteten Belege.</li>
+                <li class="py-3 text-sm text-slate-600">Hier erscheinen deine hochgeladenen und weitergeleiteten Belege. <a class="text-link" href="{{ route('dashboard') }}">Reise für den Upload wählen</a></li>
             @endforelse
         </ul>
         {{ $imports->links() }}
     </section>
+    <details class="form-extra mt-5" @if ($imports->isEmpty()) open @endif>
+        <summary>Buchungsbestätigung per E-Mail weiterleiten</summary>
+        @if (config('mail_import.enabled'))
+            <p class="mt-2 text-sm">Leite die Mail von einer bestätigten Adresse an <strong>{{ config('mail_import.recipient') }}</strong> weiter (An oder Cc).</p>
+            <p class="mt-1 text-sm">Deine Login-Adresse ist {{ auth()->user()->hasVerifiedEmail() ? 'bestätigt' : 'noch unbestätigt' }}. <a href="{{ route('settings.index') }}" class="underline">Absenderadressen verwalten</a></p>
+        @else
+            <p class="mt-2 text-sm">Der Mailimport ist zurzeit deaktiviert. Du kannst Belege direkt in deiner Reise hinzufügen.</p>
+        @endif
+    </details>
     @if ($mailHistory->isNotEmpty())
-        <section class="mt-5 rounded-lg border border-slate-200 bg-white p-5">
+        <section class="mt-5 surface p-5">
             <h2 class="text-lg font-semibold">Weitere Mailvorgänge</h2>
             @foreach ($mailHistory as $mail)
                 <div class="mt-3 text-sm">{{ $mail->subject ?: 'Weitergeleitete E-Mail' }} ·

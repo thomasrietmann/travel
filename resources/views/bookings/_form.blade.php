@@ -120,10 +120,7 @@
                 @error('deposit_amount') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
             </div>
         </div>
-    </section>
-
-    <section class="rounded-lg border border-slate-200 bg-white p-5">
-        <fieldset data-cancellation-fields class="mb-5 space-y-3">
+        <fieldset data-cancellation-fields class="mt-5 space-y-3">
             <legend class="mb-2 font-semibold">Abrechnung der Stornierung</legend>
             @foreach (['cancellation_fee' => ['Stornogebühr', 'fee_settled', 'Gebühr beglichen'], 'refund_amount' => ['Erstattung', 'refund_received', 'Erstattung erhalten']] as $field => [$label, $flag, $flagLabel])
                 <div>
@@ -134,9 +131,10 @@
                 </div>
             @endforeach
         </fieldset>
-        <div class="mb-5">
-            <h2 class="text-base font-semibold text-slate-950">Fristen</h2>
-        </div>
+    </section>
+
+    <details class="form-extra" @if ($errors->hasAny(['due_date', 'cancellation_deadline']) || old('due_date', $booking->due_date) || old('cancellation_deadline', $booking->cancellation_deadline)) open @endif>
+        <summary>Fristen</summary>
 
         <div class="grid gap-5 md:grid-cols-2">
             <div>
@@ -151,22 +149,18 @@
                 @error('cancellation_deadline') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
             </div>
         </div>
-    </section>
+    </details>
 
-    <section class="rounded-lg border border-slate-200 bg-white p-5">
-        <div class="mb-5">
-            <h2 class="text-base font-semibold text-slate-950">Notizen</h2>
-        </div>
+    <details class="form-extra" @if (filled(old('notes', $booking->notes)) || $errors->has('notes')) open @endif>
+        <summary>Notizen</summary>
 
         <label for="notes" class="sr-only">Notizen</label>
         <textarea id="notes" name="notes" rows="4" class="w-full rounded-md border-slate-300 shadow-sm focus:border-slate-900 focus:ring-slate-900">{{ old('notes', $booking->notes) }}</textarea>
         @error('notes') <p class="mt-1 text-sm text-red-600">{{ $message }}</p> @enderror
-    </section>
+    </details>
 
-    <section class="rounded-lg border border-slate-200 bg-white p-5">
-        <div class="mb-5">
-            <h2 class="text-base font-semibold text-slate-950">Dokument hinzufügen</h2>
-        </div>
+    <details class="form-extra" @if ($errors->hasAny(['document_file', 'document_title', 'document_notes', 'document_type']) || old('document_title') || old('document_notes') || ($booking->exists && $booking->documents->isNotEmpty())) open @endif>
+        <summary>Dokument hinzufügen</summary>
 
         <div class="grid gap-5 md:grid-cols-2">
             <div>
@@ -212,5 +206,5 @@
                 </div>
             </div>
         @endif
-    </section>
+    </details>
 </div>

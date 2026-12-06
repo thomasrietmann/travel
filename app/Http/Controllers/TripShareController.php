@@ -24,6 +24,7 @@ class TripShareController extends Controller
 
         return redirect()
             ->route('trips.show', $trip)
+            ->withFragment('sharing')
             ->with('status', 'Reise wurde geteilt.');
     }
 
@@ -34,7 +35,7 @@ class TripShareController extends Controller
         abort_unless($trip->sharedUsers()->whereKey($user->id)->exists(), 404);
         $trip->sharedUsers()->updateExistingPivot($user->id, ['role' => $role]);
 
-        return redirect()->to(route('trips.show', $trip).'#sharing')->with('status', 'Rolle aktualisiert.');
+        return redirect()->route('trips.show', $trip)->withFragment('sharing')->with('status', 'Rolle aktualisiert.');
     }
 
     public function destroy(Trip $trip, User $user): RedirectResponse
@@ -45,6 +46,7 @@ class TripShareController extends Controller
 
         return redirect()
             ->route('trips.show', $trip)
+            ->withFragment('sharing')
             ->with('status', 'Freigabe wurde entfernt.');
     }
 }

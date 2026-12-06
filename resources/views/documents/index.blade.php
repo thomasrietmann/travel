@@ -1,31 +1,34 @@
 @extends('layouts.app')
 
+@section('title', 'Dokumente')
+
 @section('content')
-    <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-            <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Dokumente</p>
-            <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">Alle Dokumente</h1>
-        </div>
-        <a href="{{ route('dashboard') }}" class="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100">Zur Übersicht</a>
-    </div>
+    <header class="page-heading"><h1>Alle Dokumente</h1></header>
+    <form method="GET" action="{{ route('documents.index') }}" role="search" class="surface trip-search mb-5 pb-5">
+        <x-library-search id="document-search" label="Dokument suchen" placeholder="Dokument, Buchung oder Reise" :value="$query"/>
+        @if ($query !== '')<a href="{{ route('documents.index') }}" class="text-link mt-3 inline-block">Suche zurücksetzen</a>@endif
+    </form>
 
     @if ($documentsByTrip->isEmpty())
-        <div class="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center">
-            <h2 class="text-lg font-semibold">Keine Dokumente vorhanden</h2>
-            <p class="mt-2 text-sm text-slate-600">Sobald Dokumente hochgeladen wurden, erscheinen sie hier gesammelt.</p>
+        <div class="surface p-6">
+            <h2 class="text-lg font-semibold">{{ $query === '' ? 'Keine Dokumente vorhanden' : 'Keine passenden Dokumente' }}</h2>
+            @if ($query === '')
+                <p class="mt-2 text-sm text-slate-600">Lade Dokumente im Bereich «Dokumente» deiner Reise hoch.</p>
+                <a class="text-link mt-3 inline-block" href="{{ route('dashboard') }}">Zu meinen Reisen</a>
+            @endif
         </div>
     @else
         <div class="space-y-5">
             @foreach ($documentsByTrip as $documents)
                 @php($trip = $documents->first()->trip)
 
-                <section class="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+                <section class="surface overflow-hidden">
                     <div class="flex flex-col gap-2 border-b border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <h2 class="text-lg font-semibold text-slate-950">{{ $trip->title }}</h2>
-                            <p class="mt-1 text-sm text-slate-500">{{ $trip->destination ?: 'Keine Destination' }} · {{ $documents->count() }} Dokumente</p>
+                            <p class="mt-1 text-sm text-slate-500">@if ($trip->destination){{ $trip->destination }} · @endif{{ $documents->count() }} {{ $documents->count() === 1 ? 'Dokument' : 'Dokumente' }}</p>
                         </div>
-                        <a href="{{ route('trips.show', $trip) }}" class="text-sm font-medium text-slate-700 hover:text-slate-950 hover:underline">Reise öffnen</a>
+                        <a href="{{ route('trips.show', $trip) }}#documents" class="text-sm font-medium text-slate-700 hover:text-slate-950 hover:underline">Dokumente der Reise</a>
                     </div>
 
                     <div class="divide-y divide-slate-100">

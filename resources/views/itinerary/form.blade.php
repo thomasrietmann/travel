@@ -1,32 +1,37 @@
 @extends('layouts.app')
 
+@php
+    $category = $booking?->category ?? $stop->planning_category;
+    $flight = $category === 'flight';
+    $name = match ($stop->kind) {
+        'drive' => 'Autofahrt',
+        'activity' => 'Aktivität',
+        default => $flight ? 'Teilstrecke' : 'Stopp',
+    };
+    $title = $name.' '.($stop->exists ? 'bearbeiten' : 'hinzufügen');
+    $canMeasureDrive = $stop->kind === 'drive' && filled(config('ai.routing_key'));
+    $returnUrl = route('trips.show', [$trip, 'tag' => $stop->start_date?->toDateString()]).'#tagesplan';
+    $inputClass = 'mt-1 block w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-700';
+    $headings = match ($category) {
+        'flight' => ['Abflug', 'Ankunft'],
+        'hotel' => ['Check-in', 'Check-out'],
+        'car', 'camper' => ['Abholung', 'Rückgabe'],
+        default => ['Start', 'Ende'],
+    };
+@endphp
+
+@section('title', $title)
+
 @section('content')
-    @php
-        $category = $booking?->category ?? $stop->planning_category;
-        $flight = $category === 'flight';
-        $name = match ($stop->kind) {
-            'drive' => 'Autofahrt',
-            'activity' => 'Aktivität',
-            default => $flight ? 'Teilstrecke' : 'Stopp',
-        };
-        $returnUrl = route('trips.show', [$trip, 'tag' => $stop->start_date?->toDateString()]).'#tagesplan';
-        $inputClass = 'mt-1 block w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-700';
-        $headings = match ($category) {
-            'flight' => ['Abflug', 'Ankunft'],
-            'hotel' => ['Check-in', 'Check-out'],
-            'car', 'camper' => ['Abholung', 'Rückgabe'],
-            default => ['Start', 'Ende'],
-        };
-    @endphp
     <div class="mx-auto max-w-3xl">
-        <a href="{{ $returnUrl }}" class="text-sm font-medium text-slate-600 hover:underline">Zurück zum Tagesplan</a>
-        <h1 class="mt-3 text-2xl font-semibold tracking-tight">{{ $name }} {{ $stop->exists ? 'bearbeiten' : 'hinzufügen' }}</h1>
+        <a href="{{ $returnUrl }}" class="back-link"><span aria-hidden="true">←</span> Zurück zum Tagesplan</a>
+        <h1 class="mt-2 text-3xl font-semibold tracking-tight">{{ $title }}</h1>
         <p class="mt-1 text-sm text-slate-600">{{ $trip->title }} @if ($booking) · {{ $booking->title }} @if ($booking->booking_reference) · Ref. {{ $booking->booking_reference }} @endif @if ($booking->start_date || $booking->end_date) · {{ $booking->date_range_label }} @endif @endif</p>
         @if ($flight && $booking)
             <p class="mt-2 text-sm text-slate-600">Erfasse jeden Flugabschnitt mit seinen Ortszeiten. Preis und Belege gehören zur gemeinsamen Flugbuchung.</p>
         @endif
 
-        <form method="POST" action="{{ $stop->exists ? route('trips.stops.update', [$trip, $stop]) : route('trips.stops.store', $trip) }}" class="mt-5 space-y-5 rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
+        <form method="POST" action="{{ $stop->exists ? route('trips.stops.update', [$trip, $stop]) : route('trips.stops.store', $trip) }}" class="surface mt-5 space-y-5 p-4 sm:p-6">
             @csrf
             @if ($stop->exists)
                 @method('PUT')
@@ -73,11 +78,12 @@
                     </fieldset>
                 @endforeach
             @endif
-            <div>
-                <label for="notes" class="text-sm font-medium">Notizen <span class="font-normal text-slate-600">(optional)</span></label>
+            <details class="form-extra" @if (filled(old('notes', $stop->notes)) || $errors->has('notes')) open @endif>
+                <summary>Notizen</summary>
+                <label for="notes" class="sr-only">Notizen</label>
                 <textarea id="notes" name="notes" rows="3" maxlength="4000" @if ($stop->kind === 'activity') placeholder="z. B. Fastpass gekauft, Zeitfenster 10–11 Uhr" @endif class="{{ $inputClass }}">{{ old('notes', $stop->notes) }}</textarea>
                 @error('notes') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-            </div>
+            </details>
             <datalist id="timezones">
                 @foreach (\DateTimeZone::listIdentifiers() as $zone)
                     <option value="{{ $zone }}"></option>
@@ -88,9 +94,9 @@
                     <button form="remove-stop" class="mr-auto rounded-md px-2 py-2 text-sm font-medium text-red-700 hover:underline">Eintrag entfernen</button>
                 @endif
                 <a href="{{ $returnUrl }}" class="px-2 py-2 text-sm font-medium text-slate-600">Abbrechen</a>
-                <button class="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Speichern</button>
-                @if ($stop->kind === 'drive' && filled(config('ai.routing_key')))
-                    <button type="submit" name="measure_drive" value="1" class="planner-primary">Fehlende Fahrdaten berechnen und speichern</button>
+                <button class="{{ $canMeasureDrive ? 'ui-secondary' : 'ui-primary' }}">Speichern</button>
+                @if ($canMeasureDrive)
+                    <button type="submit" name="measure_drive" value="1" class="ui-primary">Fehlende Fahrdaten berechnen und speichern</button>
                 @endif
             </div>
         </form>

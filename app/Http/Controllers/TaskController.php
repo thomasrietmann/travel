@@ -6,6 +6,8 @@ use App\Http\Requests\TaskRequest;
 use App\Models\Task;
 use App\Models\Trip;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class TaskController extends Controller
@@ -21,9 +23,9 @@ class TaskController extends Controller
     {
         $this->authorize('update', $trip);
 
-        $trip->tasks()->create($request->validated());
+        $task = $trip->tasks()->create($request->validated());
 
-        return redirect()->route('trips.show', $trip)->with('status', 'Aufgabe wurde erstellt.');
+        return redirect()->route('trips.show', $trip)->withFragment('task-'.$task->id)->with('status', 'Aufgabe wurde erstellt.');
     }
 
     public function edit(Task $task): View
@@ -39,7 +41,22 @@ class TaskController extends Controller
 
         $task->update($request->validated());
 
-        return redirect()->route('trips.show', $task->trip)->with('status', 'Aufgabe wurde aktualisiert.');
+        return redirect()->route('trips.show', $task->trip)->withFragment('task-'.$task->id)->with('status', 'Aufgabe wurde aktualisiert.');
+    }
+
+    public function updateStatus(Request $request, Task $task): RedirectResponse
+    {
+        $this->authorize('update', $task);
+        $data = $request->validate([
+            'status' => ['required', 'string', Rule::in(Task::STATUSES)],
+            'from' => ['sometimes', 'string', Rule::in(['tasks', 'trip'])],
+        ]);
+        $task->update(['status' => $data['status']]);
+        $response = ($data['from'] ?? 'trip') === 'tasks'
+            ? redirect()->route('tasks.index')
+            : redirect()->route('trips.show', $task->trip_id)->withFragment('task-'.$task->id);
+
+        return $response->with('status', $task->status === 'done' ? 'Aufgabe abgehakt.' : 'Aufgabe wieder geöffnet.');
     }
 
     public function destroy(Task $task): RedirectResponse
@@ -49,6 +66,6 @@ class TaskController extends Controller
         $trip = $task->trip;
         $task->delete();
 
-        return redirect()->route('trips.show', $trip)->with('status', 'Aufgabe wurde geloescht.');
+        return redirect()->route('trips.show', $trip)->withFragment('tasks')->with('status', 'Aufgabe wurde gelöscht.');
     }
 }

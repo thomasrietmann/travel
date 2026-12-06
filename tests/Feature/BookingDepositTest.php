@@ -19,8 +19,9 @@ class BookingDepositTest extends TestCase
             'amount' => '160.00', 'currency' => 'EUR', 'payment_status' => 'partially_paid',
             'deposit_amount' => '40.00',
         ];
-        $this->post(route('trips.bookings.store', $trip), $data)->assertRedirect(route('trips.show', $trip));
+        $response = $this->post(route('trips.bookings.store', $trip), $data);
         $booking = $trip->bookings()->where('title', 'Hotel')->sole();
+        $response->assertRedirect(route('trips.show', $trip).'#booking-'.$booking->id);
         $this->assertSame('40.00', $booking->deposit_amount);
         $this->assertSame(150.0, $trip->open_amount);
         $this->assertSame(40.0, $trip->paid_amount);

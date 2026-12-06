@@ -228,7 +228,7 @@ class Trip extends Model
         }
         foreach ($this->tasks->where('status', 'open') as $task) {
             if ($task->due_date) {
-                $add($task->due_date, $task->title.' · Aufgabe erledigen', 'task-'.$task->id);
+                $add($task->due_date, $task->title, 'task-'.$task->id);
             }
         }
 
@@ -303,7 +303,7 @@ class Trip extends Model
         $totalDays = (int) $this->start_date->diffInDays($endDate) + 1;
         $currentDay = (int) $this->start_date->diffInDays(today()) + 1;
 
-        return "Aktiv: Tag {$currentDay} von {$totalDays}";
+        return "Tag {$currentDay} von {$totalDays}";
     }
 
     public function getStartsInLabelAttribute(): string

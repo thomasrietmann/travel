@@ -55,7 +55,7 @@ class DocumentController extends Controller
 
         $message = $uploaded === 1 ? 'Dokument wurde hochgeladen.' : "{$uploaded} Dokumente wurden hochgeladen.";
 
-        return redirect()->route('trips.show', $trip)->with('status', $message);
+        return redirect()->route('trips.show', $trip)->withFragment('documents')->with('status', $message);
     }
 
     public function edit(Document $document): View
@@ -110,7 +110,7 @@ class DocumentController extends Controller
             $current->update($validated);
         });
 
-        return redirect()->route('trips.show', $document->trip)->with('status', 'Dokument wurde aktualisiert.');
+        return redirect()->route('trips.show', $document->trip)->withFragment('documents')->with('status', 'Dokument wurde aktualisiert.');
     }
 
     public function destroy(Document $document): RedirectResponse
@@ -124,7 +124,7 @@ class DocumentController extends Controller
             $current->delete();
         });
 
-        return redirect()->route('trips.show', $trip)->with('status', 'Dokument wurde geloescht.');
+        return redirect()->route('trips.show', $trip)->withFragment('documents')->with('status', 'Dokument wurde gelöscht.');
     }
 
     private function documentTitle(?string $title, string $originalName, int $fileCount): string

@@ -1,29 +1,28 @@
 @extends('layouts.app')
 
+@section('title', 'Einstellungen')
+
 @section('content')
-    <div class="mb-8">
-        <h1 class="text-3xl font-semibold tracking-tight text-slate-950">Einstellungen</h1>
-        <p class="mt-2 text-slate-600">Verwalte zusätzliche Absender-Adressen, Geburtstage und den öffentlichen Countdown-Link.</p>
-    </div>
+    <header class="page-heading"><h1>Einstellungen</h1></header>
+    <nav class="settings-nav" aria-label="Einstellungsbereiche">
+        <a href="#addresses">E-Mail-Adressen</a>
+        <a href="#countdown">Countdown-Link</a>
+        <a href="#birthdays">Geburtstage</a>
+    </nav>
+    <div id="addresses" class="grid items-start gap-5 md:grid-cols-2">
+        <section class="surface p-6">
+            <h2 class="text-lg font-semibold text-slate-950">Anmeldeadresse</h2>
+            <p class="mt-2 text-sm text-slate-600">Bestätige diese Adresse, um Buchungsbelege per E-Mail weiterzuleiten.</p>
+            <p class="mt-4 rounded-md bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800">{{ $user->email }}</p>
+            @if ($user->hasVerifiedEmail())
+                <p class="mt-2 text-sm text-green-700">Bestätigt</p>
+            @else
+                <form method="POST" action="{{ route('verification.send') }}" class="mt-3">@csrf<button class="text-sm underline">Bestätigungsmail senden</button></form>
+            @endif
+        </section>
 
-    <div class="grid gap-6 lg:grid-cols-[1fr_1.3fr]">
-        <div class="space-y-6">
-            <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 class="text-lg font-semibold text-slate-950">Login-Adresse</h2>
-                <p class="mt-2 text-sm text-slate-600">Der Login bleibt verfügbar. Für den Mailimport muss die Adresse bestätigt sein.</p>
-                <p class="mt-4 rounded-md bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800">{{ $user->email }}</p>
-                @if ($user->hasVerifiedEmail())
-                    <p class="mt-2 text-sm text-green-700">Bestätigt</p>
-                @else
-                    <form method="POST" action="{{ route('verification.send') }}" class="mt-3">@csrf<button class="text-sm underline">Bestätigungsmail senden</button></form>
-                @endif
-            </section>
-
-            @include('settings.countdown')
-        </div>
-
-        <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 class="text-lg font-semibold text-slate-950">Weitere Mailadressen</h2>
+        <section class="surface p-6">
+            <h2 class="text-lg font-semibold text-slate-950">Weitere E-Mail-Adressen</h2>
             <p class="mt-2 text-sm text-slate-600">Wenn du Mails von einer anderen persönlichen Adresse an {{ config('mail_import.recipient') }} weiterleitest, füge sie hier hinzu.</p>
 
             <form method="POST" action="{{ route('settings.email-aliases.store') }}" class="mt-5 flex flex-col gap-3 sm:flex-row">
@@ -38,7 +37,7 @@
 
             <div class="mt-6 divide-y divide-slate-100">
                 @forelse ($user->emailAliases as $alias)
-                    <div class="flex items-center justify-between gap-4 py-3">
+                    <div class="flex flex-wrap items-center justify-between gap-3 py-3">
                         <span class="text-sm font-medium text-slate-800">{{ $alias->email }} · {{ $alias->verified_at ? 'Bestätigt' : 'Unbestätigt' }}</span>
                         @unless ($alias->verified_at)
                             <form method="POST" action="{{ route('settings.email-aliases.send', $alias) }}">@csrf<button class="text-sm underline">Bestätigung senden</button></form>
@@ -56,7 +55,8 @@
         </section>
     </div>
 
-    <section class="mt-6 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+    <div class="mt-5">@include('settings.countdown')</div>
+    <section id="birthdays" class="surface mt-5 p-6">
         <h2 class="text-lg font-semibold text-slate-950">Geburtstage</h2>
         <p class="mt-2 text-sm text-slate-600">Diese Personen erscheinen auf der Countdown-Seite mit dem jeweils nächsten Geburtstag.</p>
 
