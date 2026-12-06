@@ -6,10 +6,18 @@
         <h2 id="plan-heading" class="text-xl font-semibold tracking-tight">Tagesplan</h2>
         @if ($canEdit)
             <div class="flex flex-wrap items-center gap-2 text-sm font-medium">
-                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}" class="rounded-md bg-slate-950 px-3 py-2 text-white hover:bg-slate-800">Autofahrt planen</a>
-                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Aktivität planen</a>
-                <a href="{{ route('trips.planner.show', $trip) }}#planung" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Reise planen</a>
-                <a href="{{ route('trips.stops.create', $trip) }}" class="px-2 py-2 text-slate-700 hover:underline">Stopp hinzufügen</a>
+                @if ($hasPlanningDraft && ! $planning)
+                    <a href="{{ route('trips.planner.show', $trip) }}#vorschlaege" class="planner-link">Letzten Entwurf öffnen</a>
+                @endif
+                <a href="{{ route('trips.planner.show', [$trip, 'neu' => 1]) }}#planung" class="planner-primary">Reise planen</a>
+                <details class="planner-manual">
+                    <summary>Manuell eintragen</summary>
+                    <div>
+                        <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}">Autofahrt planen</a>
+                        <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}">Aktivität planen</a>
+                        <a href="{{ route('trips.stops.create', $trip) }}">Stopp hinzufügen</a>
+                    </div>
+                </details>
             </div>
         @endif
     </header>
@@ -36,7 +44,7 @@
             $day = \Illuminate\Support\Carbon::parse($date)->locale('de');
             $hasTimedEntries = $events->contains(fn ($entry) => $entry['time'] !== null);
         @endphp
-        <details class="itinerary-day border-t border-slate-200" @if ($flightsOnly || $openDay === $date) open @endif>
+        <details id="tag-{{ $date }}" class="itinerary-day scroll-mt-4 border-t border-slate-200" @if ($flightsOnly || $openDay === $date) open @endif>
             <summary class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-6">
                 <span class="min-w-0 flex-1">
                     <time datetime="{{ $date }}" class="block font-semibold text-slate-900">{{ $day->isoFormat('dddd, D. MMMM YYYY') }}</time>
@@ -67,9 +75,6 @@
                         @endforeach
                     </ul>
                 </div>
-            @endif
-            @if ($planning && $selectedDay === $date)
-                @include('planner.panel')
             @endif
             <ol class="divide-y divide-slate-100 px-4 pb-2 sm:px-6">
                 @foreach ($events as $event)
@@ -135,15 +140,22 @@
                     </li>
                 @endforeach
             </ol>
-            @if ($canEdit && ! $flightsOnly)
-                <div class="flex flex-wrap gap-x-4 px-4 pb-3 text-xs font-medium text-slate-700 sm:px-6">
+            @if ($planning && $selectedDay === $date)
+                @include('planner.panel')
+            @elseif ($canEdit && ! $flightsOnly)
+                <div class="flex flex-wrap items-start gap-2 px-4 pb-4 text-sm font-medium sm:px-6">
                     @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
                         @foreach (['overview' => 'Tag planen', 'drive' => 'Fahrt ergänzen', 'meal' => 'Restaurant finden'] as $focus => $label)
-                            <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => $focus]) }}#planung" class="py-1 hover:underline">{{ $label }}</a>
+                            <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => $focus]) }}#planung" class="{{ $focus === 'overview' ? 'planner-primary' : 'planner-secondary' }}">{{ $label }}</a>
                         @endforeach
                     @endif
-                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}" class="py-1 hover:underline">Autofahrt an diesem Tag planen</a>
-                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}" class="py-1 hover:underline">Aktivität an diesem Tag planen</a>
+                    <details class="planner-manual">
+                        <summary>Manuell eintragen</summary>
+                        <div>
+                            <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}">Autofahrt an diesem Tag planen</a>
+                            <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}">Aktivität an diesem Tag planen</a>
+                        </div>
+                    </details>
                 </div>
             @endif
         </details>

@@ -359,6 +359,95 @@ class TripPlannerTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_switching_topics_keeps_unsent_input_and_does_not_start_a_planning_run(): void
+    {
+        $trip = $this->trip();
+        $this->mock(TripPlanningAgent::class)->shouldNotReceive('generate');
+        $this->actingAs($trip->user);
+        $page = $this->get(route('trips.planner.show', $trip))->assertOk();
+        $target = route('trips.planner.show', [$trip, 'day' => self::DAY, 'focus' => 'meal', 'neu' => 1]);
+        $this->post(route('trips.planner.topic', $trip), ['topic' => 'meal', 'day' => self::DAY,
+            'wishes' => 'Zehn Minuten vom Bahnhof', 'destination' => 'Basel', 'search_area' => 'Kleinbasel',
+            'context_version' => $page->viewData('contextVersion')])->assertRedirect($target.'#planung');
+        $this->get($target)->assertOk()->assertSeeText('Zehn Minuten vom Bahnhof')->assertSee('value="Kleinbasel"', false)
+            ->assertSee('name="focus" value="meal"', false)->assertSeeText('Restaurants im Web suchen');
+        $this->assertDatabaseEmpty('trip_planning_drafts');
+        Http::assertNothingSent();
+    }
+
+    public function test_day_planning_keeps_the_wish_and_answers_together_without_a_ticket_checklist(): void
+    {
+        $trip = $this->trip();
+        $trip->bookings()->create(['category' => 'ticket', 'title' => 'Parkpass', 'start_date' => self::DAY, 'end_date' => '2027-05-09']);
+        $trip->bookings()->create(['category' => 'hotel', 'title' => 'Hotel am See', 'start_date' => '2027-05-07', 'end_date' => '2027-05-09']);
+        $trip->stops()->create(['kind' => 'activity', 'title' => 'Parkbesuch', 'start_date' => self::DAY, 'start_time' => '10:30']);
+        $scope = ['day' => self::DAY, 'focus' => 'meal'];
+        $url = route('trips.planner.show', [$trip, ...$scope]);
+        $this->actingAs($trip->user)->get($url)->assertOk()->assertSeeTextInOrder(['Parkbesuch', 'Wo möchtest du suchen?', 'Beim Hotel · Hotel am See', 'Restaurants im Web suchen'])
+            ->assertDontSee('name="routing"', false);
+        Http::assertNothingSent();
+        $question = 'Wie weit möchtest du vom Hotel laufen?';
+        $review = 'An welchem Tag des Gültigkeitszeitraums möchtest du «Parkpass» einplanen?';
+        $briefs = [];
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->times(3)->andReturnUsing(function ($brief) use (&$briefs, $question) {
+            $briefs[] = $brief;
+            return count($briefs) === 1 ? ['suggestions' => [], 'questions' => [$question]] : $this->plan();
+        });
+        $this->generate($trip, [...$scope, 'destination' => 'Luzern', 'wishes' => 'Abendessen beim Hotel'])->assertSessionHasNoErrors();
+        $first = TripPlanningDraft::sole();
+        $this->assertSame([$question], $first->content['questions']);
+        // A saved draft from before the inline reply feature can also be continued.
+        $legacy = $first->content;
+        unset($legacy['refinements']);
+        $legacy['questions'][] = $review;
+        $first->update(['content' => $legacy]);
+        $this->get($url)->assertOk()->assertSeeTextInOrder(['Abendessen beim Hotel', $question, 'Deine Antwort'])
+            ->assertDontSeeText($review)->assertDontSee('id="wishes"', false);
+        $this->generate($trip, [...$scope, 'reply_to' => $first->id, 'reply' => 'Zehn Minuten zu Fuss.',
+            'wishes' => 'Ungeprüfter Ersatz', 'destination' => 'Falsches Ziel', 'refinements' => ['Fremder Auftrag']])->assertSessionHasNoErrors();
+        $second = TripPlanningDraft::sole();
+        $this->assertSame('Luzern', $briefs[1]['destination']);
+        $this->assertSame('Abendessen beim Hotel', $briefs[1]['wishes']);
+        $this->assertSame([['questions' => [$question], 'options' => [], 'reply' => 'Zehn Minuten zu Fuss.']], $briefs[1]['refinements']);
+        $this->get($url)->assertOk()->assertSeeTextInOrder([self::MEAL['title'], 'In den Tagesplan übernehmen', 'Was möchtest du ändern?']);
+        $next = [...$scope, 'reply_to' => $second->id, 'reply' => 'Die erste Option bitte später.'];
+        $this->generate($trip, $next)->assertStatus(303)->assertHeader('Retry-After')->assertSessionHasInput('reply', $next['reply']);
+        $this->get($url)->assertOk()->assertSeeText($next['reply']);
+        $this->travel(61)->seconds();
+        $this->generate($trip, $next)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['Zehn Minuten zu Fuss.', 'Die erste Option bitte später.'], array_column($briefs[2]['refinements'], 'reply'));
+        $this->assertSame([self::MEAL['title']], $briefs[2]['refinements'][1]['options']);
+        $this->assertSame('Seerestaurant', $briefs[2]['previous_suggestions'][0]['to_location']);
+        $this->get(route('trips.planner.show', [$trip, ...$scope, 'neu' => 1]))->assertOk()->assertSee('id="wishes"', false)->assertDontSeeText('Zehn Minuten zu Fuss.');
+        $this->assertSame(1, $trip->stops()->count());
+    }
+
+    public function test_a_reply_requires_its_own_current_draft_trip_day_and_topic_before_consulting_agents(): void
+    {
+        $trip = $this->trip();
+        $other = Trip::factory()->create(['user_id' => $trip->user_id, 'start_date' => self::DAY, 'end_date' => '2027-05-09']);
+        $editor = User::factory()->create();
+        $trip->sharedUsers()->attach($editor, ['role' => 'editor']);
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->twice()->andReturn($this->plan());
+        $scope = ['day' => self::DAY, 'focus' => 'meal'];
+        $this->actingAs($trip->user)->generate($trip, $scope)->assertSessionHasNoErrors();
+        $reply = [...$scope, 'reply_to' => TripPlanningDraft::sole()->id, 'reply' => 'Etwas später.'];
+        $this->actingAs($editor)->generate($trip, $reply)->assertSessionHasErrors('reply');
+        $this->actingAs($trip->user)->generate($other, $reply)->assertSessionHasErrors('reply');
+        $this->travel(61)->seconds();
+        $this->generate($trip, [...$reply, 'day' => '2027-05-09'])->assertSessionHasErrors('reply');
+        $this->generate($trip, [...$reply, 'focus' => 'drive'])->assertSessionHasErrors('reply');
+        $this->travel(61)->seconds();
+        $this->generate($trip, [...$reply, 'reply' => ''])->assertSessionHasErrors('reply');
+        $this->generate($trip, $scope)->assertSessionHasNoErrors();
+        $this->travel(61)->seconds();
+        $this->generate($trip, $reply)->assertSessionHasErrors('reply');
+        $reply['reply_to'] = TripPlanningDraft::sole()->id;
+        $trip->update(['destination' => 'Anderes Reiseziel']);
+        $this->generate($trip, $reply)->assertSessionHasErrors('reply');
+        Http::assertNothingSent();
+    }
+
     private function generate(Trip $trip, array $settings): TestResponse
     {
         $context = app(TripPlanningContext::class)->forTrip($trip);

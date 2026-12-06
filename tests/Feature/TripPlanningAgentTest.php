@@ -78,15 +78,34 @@ class TripPlanningAgentTest extends TestCase
             ]],
         ]);
         $this->sessionFake([self::CANDIDATE], $this->answer(['source_ids' => [1]]), [self::URL => Http::response($research)]);
-        $result = $this->generate(research: true);
+        $turn = ['questions' => ['Wann möchtet ihr essen?'], 'options' => [], 'reply' => 'Nach unserer Rückfahrt.'];
+        $result = $this->generate(research: true, brief: [...self::BRIEF, 'search_area' => 'Kleinbasel', 'refinements' => [$turn]]);
         $this->assertSame([['url' => $url, 'title' => 'Basel Tourismus']], $result['suggestions'][0]['sources']);
         $search = Http::recorded()->first()[0];
-        $this->assertSame(['destination' => 'Basel', 'focus' => 'Verpflegung'], json_decode($search['input'], true));
+        $this->assertSame(['destination' => 'Kleinbasel', 'focus' => 'Verpflegung'], json_decode($search['input'], true));
         $this->assertSame('required', $search['tool_choice']);
         $this->assertSame('web_search', $search['tools'][0]['type']);
         $this->assertSame(3, $search['max_tool_calls']);
         $private = $this->toolResults()[0];
+        $this->assertSame('Basel', $private['reiseauftrag']['destination']);
+        $this->assertSame([$turn], $private['reiseauftrag']['refinements']);
         $this->assertSame([['id' => 1, 'url' => $url, 'title' => 'Basel Tourismus']], $private['recherche']['sources']);
+    }
+
+    public function test_private_refinement_can_reuse_a_previous_public_source_without_a_new_search(): void
+    {
+        $source = ['url' => 'https://example.org/restaurant', 'title' => 'Speisekarte'];
+        $previous = [...self::CANDIDATE, 'description' => 'Essen in der Altstadt', 'sources' => [$source], 'notes' => 'private-extra'];
+        $this->sessionFake([self::CANDIDATE], $this->answer(['source_ids' => [1]]));
+        $result = $this->generate(brief: [...self::BRIEF, 'previous_suggestions' => [$previous], 'search_area' => 'Nur im öffentlichen Suchfeld']);
+        Http::assertNotSent(fn ($r) => $r->url() === self::URL);
+        $context = $this->toolResults()[0];
+        $this->assertFalse($context['recherche']['neu_recherchiert']);
+        $this->assertArrayNotHasKey('search_area', $context['reiseauftrag']);
+        $this->assertArrayNotHasKey('notes', $context['reiseauftrag']['previous_suggestions'][0]);
+        $this->assertSame([1], $context['reiseauftrag']['previous_suggestions'][0]['source_ids']);
+        $this->assertSame([$source['url']], array_column($result['suggestions'][0]['sources'], 'url'));
+        $this->assertSame('DELETE', Http::recorded()->last()[0]->method());
     }
 
     #[DataProvider('invalidOutput')]
@@ -179,9 +198,9 @@ class TripPlanningAgentTest extends TestCase
         $this->generate();
     }
 
-    private function generate(?callable $callback = null, bool $research = false): array
+    private function generate(?callable $callback = null, bool $research = false, array $brief = self::BRIEF): array
     {
-        return app(TripPlanningAgent::class)->generate(self::BRIEF, $research, 503,
+        return app(TripPlanningAgent::class)->generate($brief, $research, 503,
             $callback ?? fn () => ['checks' => [['index' => 0, 'fits' => true]]]);
     }
 

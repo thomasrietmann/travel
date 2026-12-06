@@ -331,16 +331,57 @@ document.querySelectorAll('[data-flight-import-form]').forEach((form) => {
 });
 
 document.querySelectorAll('[data-planning-form]').forEach((form) => {
-    const submit = form.querySelector('button[type="submit"]');
-    const label = submit.textContent;
-    form.addEventListener('submit', () => {
-        submit.disabled = true;
-        submit.textContent = 'Vorschläge werden erstellt …';
+    const area = form.elements.namedItem('search_area');
+    const day = form.elements.namedItem('day');
+    const status = document.getElementById('planner-status');
+    form.querySelectorAll('[data-planner-place]').forEach((button) => {
+        const showHotel = () => { button.hidden = day.value !== button.dataset.plannerDay; };
+        showHotel();
+        day.addEventListener('change', showHotel);
+        button.addEventListener('click', () => {
+            area.value = button.value;
+            area.focus();
+        });
     });
-    window.addEventListener('pageshow', (event) => {
-        if (event.persisted && submit.textContent !== label) {
-            submit.disabled = false;
-            submit.textContent = label;
+    const destination = form.elements.namedItem('destination');
+    let previousDestination = destination.value;
+    destination.addEventListener('input', () => {
+        if (area.value === previousDestination) area.value = destination.value;
+        previousDestination = destination.value;
+    });
+    form.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing || ![area, destination].includes(event.target)) return;
+        event.preventDefault();
+        const action = event.target === area ? 'button[name="research"][value="1"]' : '.planner-primary[type="submit"]';
+        const button = form.querySelector(action);
+        if (button && !button.disabled) form.requestSubmit(button);
+    });
+
+    form.addEventListener('submit', (event) => {
+        if (form.hasAttribute('aria-busy')) {
+            event.preventDefault();
+            return;
         }
+        if (event.submitter?.name === 'topic') return;
+        const search = event.submitter?.value === '1';
+        const reply = form.elements.namedItem('reply');
+        const missing = search && !area.value.trim() ? area : (!search && reply && !reply.value.trim() ? reply : null);
+        if (missing) {
+            event.preventDefault();
+            missing.setCustomValidity(missing === area ? 'Gib einen Suchort ein.' : 'Schreibe eine Antwort oder einen Änderungswunsch.');
+            missing.reportValidity();
+            missing.setCustomValidity('');
+            return;
+        }
+
+        // Keep the clicked button successful: its value authorises this particular public search.
+        form.setAttribute('aria-busy', 'true');
+        form.querySelectorAll('[type="submit"]').forEach((button) => button.setAttribute('aria-disabled', 'true'));
+        status.textContent = search ? 'Öffentliche Quellen werden gesucht und der Tagesplan wird geprüft …' : 'Deine Wünsche und Buchungen werden abgeglichen …';
+    });
+    window.addEventListener('pageshow', () => {
+        form.removeAttribute('aria-busy');
+        form.querySelectorAll('[type="submit"]').forEach((button) => button.removeAttribute('aria-disabled'));
+        status.textContent = '';
     });
 });

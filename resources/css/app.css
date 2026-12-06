@@ -24,3 +24,56 @@
     .booking-list td { display: block; min-width: 0; padding: 0; overflow-wrap: anywhere; }
     .booking-list td:empty { display: none; }
 }
+
+.planner-panel {
+    @apply scroll-mt-4 border-t border-teal-100 bg-teal-50/40 p-3 sm:p-5;
+}
+.planner-sheet {
+    @apply mx-auto grid min-w-0 max-w-3xl scroll-mt-4 gap-4 rounded-xl border border-teal-100 bg-white p-4 shadow-sm sm:p-6;
+}
+.planner-primary, .planner-secondary {
+    @apply inline-flex min-h-10 items-center justify-center rounded-md border px-3.5 py-2 text-center text-sm font-semibold leading-5;
+}
+.planner-primary { @apply border-teal-800 bg-teal-800 text-white hover:bg-teal-900; }
+.planner-secondary { @apply border-slate-300 bg-white text-slate-800 hover:border-teal-600 hover:text-teal-900; }
+.planner-primary:disabled, .planner-secondary:disabled { @apply cursor-default opacity-50; }
+.planner-link { @apply font-medium text-teal-800 underline decoration-teal-300 underline-offset-2 hover:decoration-current; }
+.planner-panel :is(a, button, input, textarea, summary):focus-visible,
+.planner-primary:focus-visible, .planner-secondary:focus-visible, .planner-manual summary:focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-teal-700;
+}
+.planner-manual { @apply text-sm text-slate-600; }
+.planner-manual > summary { @apply cursor-pointer px-2 py-2.5; }
+.planner-manual > div { @apply grid gap-1 border-l border-slate-200 pl-3; }
+.planner-manual a { @apply py-1 hover:underline; }
+.planner-settings > summary {
+    @apply cursor-pointer text-sm font-medium text-slate-700;
+}
+.planner-topics [role="group"] { @apply mt-2.5 flex flex-wrap gap-1.5; }
+.planner-topics button, .planner-place {
+    @apply rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:border-teal-500 hover:text-teal-900;
+}
+.planner-topics button:disabled { @apply border-teal-300 bg-teal-50 font-medium text-teal-900; }
+.planner-form { @apply grid min-w-0 gap-3 border-t border-slate-200 pt-4; }
+.planner-form label { @apply block text-sm font-semibold text-slate-800; }
+.planner-form :is(textarea, input:not([type="hidden"], [type="checkbox"])) {
+    @apply block min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base leading-6 text-slate-950 placeholder:text-slate-500 sm:text-sm;
+}
+.planner-form textarea { @apply -mt-1.5 resize-y; }
+.planner-settings input, .planner-search input { @apply mt-1; }
+.planner-form .planner-route { @apply flex items-center gap-2; }
+.planner-route input { @apply h-4 w-4 accent-teal-700; }
+.planner-hint, .planner-disclosure { @apply text-xs leading-5 text-slate-600; }
+.planner-hint { @apply mt-1; }
+.planner-disclosure summary { @apply w-fit cursor-pointer underline decoration-dotted underline-offset-2; }
+.planner-disclosure p { @apply mt-1 max-w-prose; }
+.planner-place { @apply mt-2 max-w-full break-words text-left text-xs font-medium; }
+.planner-request { @apply rounded-md border-l-2 border-teal-500 bg-slate-50 px-3 py-2; }
+.planner-request p, .planner-questions p { @apply mt-1 whitespace-pre-line break-words text-sm leading-6 text-slate-800; }
+.planner-questions { @apply rounded-md bg-teal-50 px-4 py-3; }
+.planner-questions h4 { @apply text-sm font-semibold text-teal-900; }
+.planner-idea { @apply min-w-0 rounded-lg border border-slate-200 p-4; }
+.planner-feedback { @apply rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900; }
+.planner-status { @apply text-sm font-medium text-teal-800; }
+.planner-status:empty { display: none; }
+.planner-form[aria-busy="true"] button[type="submit"] { @apply cursor-wait opacity-60; }

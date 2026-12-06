@@ -37,7 +37,16 @@ class AppServiceProvider extends ServiceProvider
         ]);
         RateLimiter::for('register', fn (Request $request) => Limit::perHour(5)->by($request->ip()));
         RateLimiter::for('verification', fn (Request $request) => Limit::perMinutes(15, 6)->by($request->user()->id));
-        RateLimiter::for('ai-import', fn (Request $request) => Limit::perMinute(2)->by($request->user()->id));
+        RateLimiter::for('ai-import', function (Request $request) {
+            $limit = Limit::perMinute(2)->by($request->user()->id);
+            if ($request->routeIs('trips.planner.generate') && ! $request->expectsJson()) {
+                $limit->response(fn (Request $request, array $headers) => back(303, $headers, route('trips.planner.show', $request->route('trip')))
+                    ->withFragment('planung')
+                    ->withInput($request->only('focus', 'day', 'destination', 'wishes', 'research', 'search_area', 'routing', 'reply_to', 'reply', 'context_version'))
+                    ->with('error', 'Deine Eingabe ist noch da. Du kannst sie in '.$headers['Retry-After'].' Sekunden erneut senden.'));
+            }
+            return $limit;
+        });
         RateLimiter::for('writes', fn (Request $request) => $request->isMethod('GET') ? Limit::none() : Limit::perMinute(60)->by($request->user()->id));
     }
 }

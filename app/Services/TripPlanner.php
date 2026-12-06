@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class TripPlanner
 {
@@ -30,7 +31,7 @@ class TripPlanner
         ]);
     }
 
-    public function generate(Trip $trip, User $user, array $settings, TripPlanningAgent $agent, string $contextVersion): bool
+    public function generate(Trip $trip, User $user, array $settings, TripPlanningAgent $agent, string $contextVersion, ?int $replyTo = null, ?string $reply = null): bool
     {
         // Release the snapshot locks before waiting for any external response.
         $context = DB::transaction(function () use ($trip, $user, $contextVersion) {
@@ -42,15 +43,36 @@ class TripPlanner
         if ($context === null) {
             return false;
         }
+        $settings['refinements'] = [];
+        if ($replyTo !== null) {
+            $draft = TripPlanningDraft::forPlanner($trip, $user->id)->find($replyTo);
+            if (! $draft || $draft->fingerprint !== $contextVersion || ($draft->content['day'] ?? null) !== $settings['day']
+                || $draft->content['focus'] !== $settings['focus']) {
+                throw ValidationException::withMessages(['reply' => 'Dieser Entwurf hat sich geändert. Öffne den aktuellen Vorschlag, bevor du antwortest.']);
+            }
+            $previous = $draft->content;
+            $settings['destination'] = $previous['destination'];
+            $settings['wishes'] = $previous['wishes'];
+            $settings['search_area'] ??= $previous['search_area'] ?? null;
+            $settings['refinements'] = [...($previous['refinements'] ?? []), [
+                'questions' => $this->constraints->draftQuestions($context, $previous), 'options' => array_column($previous['suggestions'], 'title'),
+                'reply' => $reply ?? 'Bitte suche passende Vorschläge mit öffentlichen Quellen.',
+            ]];
+        }
         $day = $settings['day'] ?? null;
         $routing = ! empty($settings['routing']) ? new DriveRouting : null;
         $brief = $this->brief($context, $settings);
+        if ($replyTo !== null) {
+            $brief['previous_suggestions'] = array_values(array_map(fn ($idea) => Arr::only($idea, [
+                'category', 'title', 'date', 'from_location', 'to_location', 'description', 'sources',
+            ]), $previous['suggestions']));
+        }
         $transferConflicts = [];
         $result = $agent->generate($brief, $settings['research'], $user->id, function (array $ideas) use ($context, $day, $routing, &$transferConflicts) {
             foreach ($ideas as $index => $idea) {
                 $ideas[$index]['candidate_index'] = $index;
             }
-            $review = $this->constraints->review($context, ['suggestions' => $ideas, 'questions' => []]);
+            $review = $this->constraints->review($context, ['suggestions' => $ideas, 'questions' => []], askBookingDates: false);
             $accepted = array_column($review['suggestions'], 'candidate_index');
             $checks = [];
             foreach (array_keys($ideas) as $index) {
@@ -72,7 +94,8 @@ class TripPlanner
         if ($day) {
             $result['suggestions'] = array_values(array_filter($result['suggestions'], fn ($idea) => $idea['date'] === $day));
         }
-        $reviewed = $this->constraints->review($context, $result, $day);
+        $generalReview = $settings['focus'] === 'overview' && ! $day && blank($settings['wishes']) && $replyTo === null;
+        $reviewed = $this->constraints->review($context, $result, askBookingDates: $generalReview);
         foreach ($reviewed['suggestions'] as $index => &$idea) {
             if ($routing && $idea['category'] === 'drive') {
                 $idea['route'] = $this->measureDrive($routing, $context, $idea);
@@ -86,18 +109,20 @@ class TripPlanner
         $reviewed['suggestions'] = array_values($reviewed['suggestions']);
         $reviewed['questions'] = array_values(array_unique([...$reviewed['questions'], ...$transferConflicts]));
 
-        DB::transaction(function () use ($trip, $user, $context, $settings, $reviewed) {
+        return DB::transaction(function () use ($trip, $user, $contextVersion, $settings, $reviewed, $context, $replyTo) {
             $trip = Trip::query()->lockForUpdate()->findOrFail($trip->id);
             Gate::forUser($user)->authorize('update', $trip);
+            if ($replyTo !== null && ! TripPlanningDraft::forPlanner($trip, $user->id)->whereKey($replyTo)->where('fingerprint', $contextVersion)->exists()) {
+                return false;
+            }
             TripPlanningDraft::forPlanner($trip, $user->id)->delete();
             TripPlanningDraft::create([
                 'user_id' => $user->id, 'trip_id' => $trip->id,
-                'fingerprint' => TripPlanningDraft::fingerprint($context),
+                'fingerprint' => $contextVersion,
                 'content' => [...$settings, ...$reviewed, 'trip_destination' => $context['trip']['destination'], 'accepted' => []],
             ]);
-        });
-
-        return true;
+            return true;
+        }, attempts: 3);
     }
 
     private function measureDrive(DriveRouting $routing, array $context, array $idea): ?array
@@ -138,6 +163,7 @@ class TripPlanner
             'planning_day' => $settings['day'] ?? null,
             'start_date' => $trip['start_date'], 'end_date' => $trip['end_date'],
             'focus' => self::FOCUS_OPTIONS[$settings['focus']], 'wishes' => $settings['wishes'],
+            'refinements' => $settings['refinements'] ?? [], 'search_area' => $settings['research'] ? ($settings['search_area'] ?? null) : null,
             'bookings' => $bookings->map(fn ($booking) => Arr::only($booking, ['category', 'booking_status', 'title', 'start_date', 'end_date']))->values()->all(),
             'stops' => $stops,
         ];
@@ -202,7 +228,7 @@ class TripPlanner
 
     private function reviewIdea(array $context, array $idea): ?array
     {
-        $result = $this->constraints->review($context, ['suggestions' => [$idea], 'questions' => []]);
+        $result = $this->constraints->review($context, ['suggestions' => [$idea], 'questions' => []], askBookingDates: false);
 
         return $result['suggestions'][0] ?? null;
     }

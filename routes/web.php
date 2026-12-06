@@ -60,6 +60,7 @@ Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
 
     Route::resource('trips', TripController::class);
     Route::get('/trips/{trip}/planner', [TripController::class, 'show'])->name('trips.planner.show');
+    Route::post('/trips/{trip}/planner/topic', [TripPlannerController::class, 'topic'])->name('trips.planner.topic');
     Route::post('/trips/{trip}/planner', [TripPlannerController::class, 'generate'])->middleware('throttle:ai-import')->name('trips.planner.generate');
     Route::post('/trips/{trip}/planner/suggestions/{index}', [TripPlannerController::class, 'apply'])->whereNumber('index')->name('trips.planner.apply');
     Route::resource('trips.stops', ItineraryStopController::class)->scoped()->except(['index', 'show']);

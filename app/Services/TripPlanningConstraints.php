@@ -9,20 +9,40 @@ use DateTimeZone;
 
 class TripPlanningConstraints
 {
-    public function review(array $context, array $result, ?string $day = null): array
+    /** Earlier drafts included a date checklist for every booking, even for a single restaurant search. */
+    public function draftQuestions(array $context, array $draft): array
+    {
+        $questions = $draft['questions'];
+        if (! $questions || array_key_exists('refinements', $draft) || $draft['focus'] === 'overview') {
+            return $questions;
+        }
+        $categories = match ($draft['focus']) {
+            'drive' => ['drive', 'car', 'camper'], 'activity' => ['activity', 'ticket'], default => [$draft['focus']],
+        };
+        foreach ($this->facts($context) as $fact) {
+            if (! in_array($fact['category'], $categories, true) && ($other = $this->dateQuestion($fact))) {
+                $questions = array_diff($questions, [$other]);
+            }
+        }
+        return array_values($questions);
+    }
+
+    public function review(array $context, array $result, ?string $day = null, bool $askBookingDates = true): array
     {
         $questions = $result['questions'];
         $facts = $this->facts($context);
-        foreach ($facts as $fact) {
-            if ((! $day || $this->relevant($fact, $day)) && ($question = $this->dateQuestion($fact))) {
-                $questions[] = $question;
+        if ($askBookingDates) {
+            foreach ($facts as $fact) {
+                if ((! $day || $this->relevant($fact, $day)) && ($question = $this->dateQuestion($fact))) {
+                    $questions[] = $question;
+                }
             }
         }
 
         $trip = $context['trip'];
         $start = $trip['start_date'];
         $end = $trip['end_date'];
-        if (! $day && $trip['type'] === 'daytrip' && $start !== $end) {
+        if ($askBookingDates && ! $day && $trip['type'] === 'daytrip' && $start !== $end) {
             $questions[] = 'Du hast einen Tagestrip mit mehreren Reisetagen erfasst. Für welchen Tag möchtest du planen?';
         }
         $suggestions = [];
