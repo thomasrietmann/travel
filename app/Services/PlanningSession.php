@@ -37,7 +37,7 @@ class PlanningSession
     {
         $session = $this->body($this->api()->post(self::URL, [
             'agent' => $agent, 'environment' => ['type' => 'none'],
-            'input' => 'Rufe zuerst load_trip für den aktuellen Auftrag auf.',
+            'input' => 'Lade den Auftrag mit load_trip. Starte danach mindestens einen nativen Subagenten für den gewünschten Schwerpunkt, auch bei einem einfachen Auftrag. Warte auf seinen Vorschlag, prüfe ihn mit check_plan und erstelle die Antwort.',
         ]));
         $id = $session['id'] ?? null;
         if (! is_string($id) || ! preg_match('/\A[a-zA-Z0-9_-]{1,200}\z/', $id)) {
@@ -85,8 +85,14 @@ class PlanningSession
                     $turn = $action['turn_id'];
                     $output = $brief;
                 } elseif ($action['name'] === 'check_plan' && $action['turn_id'] === $turn && count($handled) < 4) {
-                    $output = $check($action['arguments'] ?? null);
-                    $checked = true;
+                    $specialists = $this->body($this->api()->get($url.'/subagents', ['limit' => 1]));
+                    if (empty($specialists['data'][0]['id'])) {
+                        $output = ['status' => 'delegation_required', 'instruction' =>
+                            'Die Prüfung steht aus. Starte jetzt einen nativen Subagenten für den Schwerpunkt, warte auf seinen Beitrag und rufe check_plan erneut auf.'];
+                    } else {
+                        $output = $check($action['arguments'] ?? null);
+                        $checked = true;
+                    }
                 } else {
                     throw new RuntimeException(self::ERROR);
                 }
@@ -106,10 +112,6 @@ class PlanningSession
         $turnUrl = $url.'/turns/'.rawurlencode($turnId);
         $turn = $this->body($this->api()->get($turnUrl));
         if (($turn['status'] ?? null) !== 'completed' || isset($turn['subagent_id'])) {
-            throw new RuntimeException(self::ERROR);
-        }
-        $specialists = $this->body($this->api()->get($url.'/subagents', ['limit' => 1]));
-        if (empty($specialists['data'][0]['id'])) {
             throw new RuntimeException(self::ERROR);
         }
         $items = $this->body($this->api()->get($turnUrl.'/items', ['order' => 'desc', 'limit' => 100]));

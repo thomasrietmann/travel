@@ -138,6 +138,19 @@ class TripPlanningAgentTest extends TestCase
         $this->assertDatabaseEmpty('planning_session_cleanup');
     }
 
+    public function test_missing_specialist_can_be_started_before_the_plan_is_checked(): void
+    {
+        $this->sessionFake([self::CANDIDATE], $this->answer(), retryDelegation: true);
+        $checks = 0;
+        $this->generate(function () use (&$checks) {
+            $checks++;
+            return ['checks' => [['index' => 0, 'fits' => true]]];
+        });
+        $this->assertSame(1, $checks);
+        $this->assertSame('delegation_required', $this->toolResults()[1]['status']);
+        $this->assertDatabaseEmpty('planning_session_cleanup');
+    }
+
     public function test_result_requires_native_delegation(): void
     {
         $this->sessionFake([self::CANDIDATE], $this->answer(), delegated: false);
