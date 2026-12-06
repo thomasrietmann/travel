@@ -16,20 +16,29 @@ class TripDriveSuggestions
         foreach ($bookings->where('category', 'hotel') as $booking) {
             foreach ($stopsByBooking->get($booking->id, [null]) as $stop) {
                 $stay = $stop ?? $booking;
-                if ($stay->start_date) {
-                    $hotels[] = [
-                        'from' => $stay->start_date->toDateString(),
-                        'until' => $stay->end_date?->toDateString(),
-                        'place' => TripPlaces::hotelLocation($booking, $stop),
-                        'title' => $booking->title,
-                        'timezone' => $stop?->start_timezone,
-                    ];
-                }
+                $hotels[] = [
+                    'from' => $stay->start_date?->toDateString(),
+                    'until' => $stay->end_date?->toDateString(),
+                    'place' => TripPlaces::hotelLocation($booking, $stop),
+                    'checkout_place' => $stop?->end_location,
+                    'title' => $booking->title,
+                    'timezone' => $stop?->start_timezone,
+                    'checkout_timezone' => $stop?->end_timezone,
+                ];
             }
         }
 
         $suggestions = [];
-        foreach ($this->arrivals($bookings->where('category', 'flight'), $stopsByBooking) as $date => $arrival) {
+        [$departures, $arrivals] = $this->flightAirports($bookings->where('category', 'flight'), $stopsByBooking);
+        foreach ($departures as $date => $departure) {
+            $hotel = $this->checkoutHotel($hotels, $date);
+            if (! $hotel || $trip->stops->contains(fn ($stop) => $stop->kind === 'drive' && $stop->start_date->toDateString() === $date
+                && TripPlaces::placeKey($stop->end_location ?? '') === TripPlaces::placeKey($departure['place']))) {
+                continue;
+            }
+            $suggestions[$date][] = $this->hotelRoute($departure['place'], $hotel, 'Vor dem Abflug um '.$departure['time'], $hotel['timezone'], fromHotel: true);
+        }
+        foreach ($arrivals as $date => $arrival) {
             $hotel = $this->hotelOn($hotels, $date);
             if ($hotel) {
                 $reason = $arrival['time'] ? 'Nach der Landung um '.$arrival['time'] : 'Nach der Landung';
@@ -108,23 +117,32 @@ class TripDriveSuggestions
         return $result;
     }
 
-    private function arrivals(Collection $flights, Collection $stopsByBooking): array
+    private function flightAirports(Collection $flights, Collection $stopsByBooking): array
     {
         $arrivals = [];
         $departures = [];
+        $uncertainDepartureDays = [];
         foreach ($flights as $flight) {
             foreach ($stopsByBooking->get($flight->id, [null]) as $stop) {
                 $leg = $stop ?? $flight;
                 $start = $leg->start_date?->toDateString();
                 $end = $leg->end_date?->toDateString();
                 if (! $stop && $start && $end && $start !== $end) {
+                    $uncertainDepartureDays[$start] = $uncertainDepartureDays[$end] = true;
                     continue; // The reservation can include multiple unassigned flight legs.
+                }
+                if ($start && $end && $start < $end) {
+                    // A traveller arriving on an overnight flight may change airports after landing.
+                    $uncertainDepartureDays[$end] = true;
                 }
                 $pair = TripPlaces::flightRoute($leg->title);
                 $origin = $stop?->start_location ?: ($pair[0] ?? null);
                 $destination = $stop?->end_location ?: ($pair[1] ?? null);
-                if ($start && filled($origin)) {
-                    $departures[$start][TripPlaces::placeKey($origin)][] = $stop?->start_time;
+                if ($start) {
+                    $departures[$start][] = [
+                        'place' => $origin, 'time' => $stop?->start_time ? substr($stop->start_time, 0, 5) : null,
+                        'has_location' => filled($stop?->start_location),
+                    ];
                 }
                 $day = $end ?? $start;
                 if ($day && filled($destination)) {
@@ -136,13 +154,14 @@ class TripDriveSuggestions
             }
         }
 
-        $result = [];
+        $lastArrivals = [];
         foreach ($arrivals as $day => $candidates) {
             $destinations = [];
             foreach ($candidates as $arrival) {
                 $key = TripPlaces::placeKey($arrival['place']);
-                foreach ($departures[$day][$key] ?? [] as $departure) {
-                    if (! $arrival['time'] || ! $departure || substr($departure, 0, 5) >= $arrival['time']) {
+                foreach ($departures[$day] ?? [] as $departure) {
+                    if (TripPlaces::placeKey($departure['place'] ?? '') === $key
+                        && (! $arrival['time'] || ! $departure['time'] || $departure['time'] >= $arrival['time'])) {
                         continue 2; // An onward flight could still leave this airport.
                     }
                 }
@@ -151,18 +170,60 @@ class TripDriveSuggestions
                 }
             }
             if (count($destinations) === 1) {
-                $result[$day] = reset($destinations);
+                $lastArrivals[$day] = reset($destinations);
             }
         }
 
-        return $result;
+        $firstDepartures = [];
+        foreach (array_diff_key($departures, $uncertainDepartureDays) as $day => $legs) {
+            $departure = $this->originatingDeparture($legs, $arrivals[$day] ?? []);
+            if ($departure) {
+                $firstDepartures[$day] = $departure;
+            }
+        }
+
+        return [$firstDepartures, $lastArrivals];
+    }
+
+    private function originatingDeparture(array $departures, array $arrivals): ?array
+    {
+        $origins = [];
+        foreach ($departures as $departure) {
+            $key = TripPlaces::placeKey($departure['place'] ?? '');
+            foreach ($arrivals as $arrival) {
+                if (TripPlaces::placeKey($arrival['place']) === $key
+                    && (! $arrival['time'] || ! $departure['time'] || $arrival['time'] <= $departure['time'])) {
+                    continue 2; // A connection at this airport does not start at the hotel.
+                }
+            }
+            if (! $departure['has_location'] || ! $departure['time']) {
+                return null;
+            }
+            $origins[$key.'|'.$departure['time']] = $departure;
+        }
+
+        return count($origins) === 1 ? reset($origins) : null;
+    }
+
+    private function checkoutHotel(array $hotels, string $date): ?array
+    {
+        $priorNight = array_filter($hotels, fn ($hotel) => (! $hotel['from'] || $hotel['from'] < $date)
+            && (! $hotel['until'] || $hotel['until'] >= $date));
+        $hotel = reset($priorNight);
+        if (count($priorNight) !== 1 || ! $hotel['from'] || $hotel['until'] !== $date) {
+            return null;
+        }
+        $hotel['place'] = trim($hotel['checkout_place'] ?? '') ?: $hotel['place'];
+        $hotel['timezone'] = $hotel['checkout_timezone'] ?? $hotel['timezone'];
+
+        return $hotel;
     }
 
     private function hotelOn(array $hotels, string $date): ?array
     {
         $matches = [];
         foreach ($hotels as $hotel) {
-            if ($hotel['from'] === $date || ($hotel['from'] < $date && $hotel['until'] !== null && $date < $hotel['until'])) {
+            if ($hotel['from'] && ($hotel['from'] === $date || ($hotel['from'] < $date && $hotel['until'] !== null && $date < $hotel['until']))) {
                 $matches[TripPlaces::placeKey($hotel['place'])] = $hotel;
             }
         }

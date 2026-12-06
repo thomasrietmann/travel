@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ItineraryStop;
 use App\Models\Trip;
+use App\Services\DriveLocationChoices;
 use App\Services\DriveRouting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,9 +28,11 @@ class MeasureDriveController extends Controller
             return redirect()->to($edit)->with('error', 'Ergänze den fehlenden Start- oder Zielort, damit sich die Fahrt berechnen lässt.');
         }
 
+        $routing->interactive = true;
         $route = $routing->measure($stop->start_location, $stop->end_location);
         if ($route === null) {
             return redirect()->to($edit)->withInput(['measure_drive' => '1'])
+                ->with('route_choices_token', DriveLocationChoices::token($routing->choices, $trip, $stop))
                 ->with('error', $routing->failure ?: 'Die Fahrdaten konnten nicht berechnet werden.');
         }
 

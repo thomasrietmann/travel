@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Trip;
+use App\Services\DriveLocationChoices;
 use App\Services\DriveRouting;
 use App\Services\TripDriveSuggestions;
 use Illuminate\Http\RedirectResponse;
@@ -24,9 +25,11 @@ class DriveSuggestionController extends Controller
 
         $route = null;
         if ($request->boolean('measure_drive')) {
+            $routing->interactive = true;
             $route = $routing->measure($suggestion['from'], $suggestion['to']);
             if (! $route) {
                 return redirect()->route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $day, 'suggestion' => $key])
+                    ->with('route_choices_token', DriveLocationChoices::token($routing->choices, $trip))
                     ->withErrors(['drive_routing' => $routing->failure ?: 'Die Fahrdaten konnten nicht berechnet werden.']);
             }
         }

@@ -57,6 +57,8 @@ Unter **Reise → Tagesplan → Reise planen** können Eigentümer und Bearbeite
 
 Einen vorgeschlagenen Transfer fügst du mit **Fahrt hinzufügen** direkt dem Tag hinzu. Über **Anpassen** kannst du vorher Orte oder Abfahrt ändern. Für eine eigene Fahrt wählst du am gewünschten Tag **Fahrt hinzufügen** bzw. **Eigene Fahrt hinzufügen**, gibst Start und Ziel ein und wählst **Fahrt speichern**. Fehlen einer gespeicherten Fahrt Kilometer oder Fahrzeit, kannst du den fehlenden Wert direkt beim Eintrag berechnen lassen.
 
+Findet die Ortssuche mehrere passende Adressen, wählst du den Kartenpunkt direkt unter Start oder Ziel und speicherst die Fahrt. Am Check-out-Tag kann der Tagesplan die Fahrt vom Hotel der Vornacht zum Abflughafen vorschlagen, wenn Unterkunft und Abflugsegment eindeutig sind.
+
 Bei **Restaurant finden** gibst du einen Suchort an oder setzt mit **Beim Hotel** den Ort einer Unterkunft an diesem Tag ein. **Restaurants im Web suchen** startet die Recherche für diesen Ort und das Thema. **Mit Reisedaten planen** startet die Planung ohne neue Websuche. Quellen stehen bei den jeweiligen Vorschlägen.
 
 Rückfragen beantwortest du direkt beim Entwurf. Dort kannst du auch einen Vorschlag präzisieren. Beim Senden erhält OpenAI das angegebene Reiseziel, den Reisetyp, den Zeitraum, das Thema, deine Wünsche und den bisherigen Austausch zu diesem Entwurf sowie die aktiven Buchungen und Tagesplaneinträge mit Art, Titel, Status, Orten und Ortszeiten. Jede Antwort startet eine eigene Sitzung. Gespeicherte Notizen, Buchungsreferenzen, Zahlungsfelder und Belege bleiben in TripControl. **Neuer Wunsch** öffnet eine neue Anfrage. **Letzten Entwurf öffnen** führt zurück zum zuletzt erfolgreich erstellten Entwurf.

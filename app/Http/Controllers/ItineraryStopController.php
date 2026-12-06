@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ItineraryStopRequest;
 use App\Models\ItineraryStop;
 use App\Models\Trip;
+use App\Services\DriveLocationChoices;
 use App\Services\DriveRouting;
 use App\Services\TripDriveSuggestions;
 use App\Services\TripPlaces;
@@ -78,7 +79,8 @@ class ItineraryStopController extends Controller
             ]);
         }
 
-        return view('itinerary.form', compact('trip', 'booking', 'stop', 'places', 'driveSuggestions', 'selectedSuggestion'));
+        return view('itinerary.form', compact('trip', 'booking', 'stop', 'places', 'driveSuggestions', 'selectedSuggestion')
+            + DriveLocationChoices::formData($trip));
     }
 
     public function store(ItineraryStopRequest $request, Trip $trip): RedirectResponse
@@ -95,7 +97,7 @@ class ItineraryStopController extends Controller
         return view('itinerary.form', [
             'trip' => $trip, 'stop' => $stop, 'booking' => $stop->booking,
             'places' => $this->placesForForm($trip, $stop, $tripPlaces), 'driveSuggestions' => [], 'selectedSuggestion' => null,
-        ]);
+        ] + DriveLocationChoices::formData($trip, $stop));
     }
 
     public function update(ItineraryStopRequest $request, Trip $trip, ItineraryStop $stop): RedirectResponse
@@ -121,8 +123,15 @@ class ItineraryStopController extends Controller
         if ($data['kind'] === 'drive' && $request->boolean('measure_drive')
             && (! isset($data['distance_km']) || ! isset($data['duration_minutes']))) {
             $routing = app(DriveRouting::class);
-            $route = $routing->measure($data['start_location'], $data['end_location']);
+            $routing->interactive = true;
+            $trip = $request->route('trip');
+            $stop = $request->route('stop');
+            $choices = DriveLocationChoices::read($request->input('route_choices_token'), $trip, $stop);
+            $points = DriveLocationChoices::selectedPoints($choices, $data, $request->array('route_choice'));
+            $route = $routing->measure($points['start_location'] ?? $data['start_location'], $points['end_location'] ?? $data['end_location']);
             if (! $route) {
+                $retry = array_intersect_key($choices, $points) + $routing->choices;
+                $request->session()->flash('route_choices_token', DriveLocationChoices::token($retry, $trip, $stop));
                 throw ValidationException::withMessages(['drive_routing' => $routing->failure ?: 'Die Route konnte nicht berechnet werden.']);
             }
             $data['distance_km'] ??= $route['distance_km'];

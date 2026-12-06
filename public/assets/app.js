@@ -25,7 +25,10 @@ document.querySelectorAll('[data-trip-place]').forEach((field) => {
     const popup = field.querySelector('[data-place-popup]');
     const list = popup.querySelector('[role="listbox"]');
     const noResults = popup.querySelector('[data-place-empty]');
+    const date = input.form.elements.start_date;
+    const isDrive = input.form.elements.kind?.value === 'drive';
     let active = -1;
+    let lastQuery = '';
 
     input.removeAttribute('list');
     input.setAttribute('role', 'combobox');
@@ -43,7 +46,8 @@ document.querySelectorAll('[data-trip-place]').forEach((field) => {
     }
 
     function show(query) {
-        const day = input.form.elements.start_date.value;
+        lastQuery = query;
+        const day = date.value;
         const relevant = (place) => day !== '' && (place.dates.includes(day) || place.stays.some((stay) => stay.from <= day && day <= stay.until));
         const terms = query.toLocaleLowerCase().trim().split(/\s+/);
         const places = tripPlaces.filter((place) => {
@@ -64,7 +68,13 @@ document.querySelectorAll('[data-trip-place]').forEach((field) => {
             name.textContent = place.title;
             const detail = document.createElement('span');
             detail.className = 'block text-xs text-slate-600';
-            detail.textContent = [place.type, place.title === place.value ? '' : place.value].filter(Boolean).join(' · ');
+            const details = [place.type];
+            if (isDrive && day) {
+                if (place.stays.some((stay) => stay.until === day)) details.push('Check-out an diesem Tag');
+                if (place.stays.some((stay) => stay.from === day)) details.push('Check-in an diesem Tag');
+            }
+            if (place.title !== place.value) details.push(place.value);
+            detail.textContent = details.join(' · ');
             row.append(name, detail);
             list.append(row);
         });
@@ -87,6 +97,9 @@ document.querySelectorAll('[data-trip-place]').forEach((field) => {
     input.addEventListener('click', () => show(input.value));
     input.addEventListener('input', () => {
         if (document.activeElement === input) show(input.value);
+    });
+    date.addEventListener('change', () => {
+        if (!popup.hidden) show(lastQuery);
     });
     input.addEventListener('keydown', (event) => {
         if (event.isComposing) return;
@@ -122,6 +135,24 @@ document.querySelectorAll('[data-trip-place]').forEach((field) => {
         if (!field.contains(event.target)) setOpen(false);
     });
     setOpen(false);
+});
+
+document.querySelectorAll('fieldset[data-routing-field]').forEach((group) => {
+    const input = group.form.elements.namedItem(group.dataset.routingField);
+    const measure = group.form.querySelector('input[type="checkbox"][name="measure_drive"]');
+    function updateChoices() {
+        const edited = input.value !== group.dataset.routingQuery;
+        group.hidden = edited || !measure?.checked;
+        group.disabled = group.hidden;
+        if (edited) {
+            const checked = group.querySelector('input:checked');
+            if (checked) checked.checked = false;
+        }
+    }
+    input.addEventListener('input', updateChoices);
+    measure?.addEventListener('change', updateChoices);
+    window.addEventListener('pageshow', updateChoices);
+    updateChoices();
 });
 
 document.querySelectorAll('[data-drive-suggestions]').forEach((section) => {

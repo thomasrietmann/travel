@@ -10,11 +10,17 @@ class DriveRouting
 {
     public const SOURCE = ['title' => 'Fahrdaten © openrouteservice.org by HeiGIT · © OpenStreetMap contributors', 'url' => 'https://openrouteservice.org/'];
 
+    private const MAX_CHOICES = 5;
+
+    private const LIMIT_MESSAGE = 'Das Zeit- oder Routenlimit dieser Planung wurde erreicht. Berechne die einzelne Fahrt erneut.';
+
     private array $places = [];
 
     private array $routes = [];
 
-    private array $failures = [];
+    public bool $interactive = false;
+
+    public array $choices = [];
 
     public string $failure = '';
 
@@ -25,29 +31,46 @@ class DriveRouting
     /** Per planning run: look up a directed route once, including unsuccessful lookups. */
     public function measure(string $from, string $to): ?array
     {
-        $key = json_encode([$from, $to], JSON_THROW_ON_ERROR);
-        $this->failure = $this->failures[$key] ?? '';
-        if (array_key_exists($key, $this->routes)) {
-            return $this->routes[$key];
+        $key = json_encode([$this->interactive, $from, $to], JSON_THROW_ON_ERROR);
+        $this->choices = [];
+        $this->failure = '';
+        if (isset($this->routes[$key])) {
+            $this->choices = $this->routes[$key]['choices'];
+            $this->failure = $this->routes[$key]['failure'];
+
+            return $this->routes[$key]['route'];
         }
         if (! filled(config('ai.routing_key'))) {
             $this->failure = 'OPENROUTESERVICE_API_KEY fehlt in der aktiven Konfiguration.';
             return null;
         }
-        $this->failure = 'Das Zeit- oder Routenlimit dieser Planung wurde erreicht. Berechne die einzelne Fahrt erneut.';
         if (count($this->routes) >= 8 || $this->remainingSeconds <= 0) {
-            return null;
+            return $this->fail(self::LIMIT_MESSAGE);
         }
         $this->deadline = microtime(true) + $this->remainingSeconds;
-        $this->routes[$key] = null;
+        $route = null;
         try {
-            $origin = $this->place($from, 'Start');
-            $destination = $origin ? $this->place($to, 'Ziel') : null;
-            if ($destination && $origin['point'] === $destination['point']) {
-                $this->failure = 'Start und Ziel ergeben denselben Kartenpunkt. Prüfe beide Orte.';
-            }
-            if (! $destination || $origin['point'] === $destination['point'] || microtime(true) >= $this->deadline) {
+            $origin = $this->place($from, 'start_location');
+            if ($origin === null && ! $this->choices) {
                 return null;
+            }
+            // Resolve both selectable endpoints during the same explicit request.
+            $destination = $this->place($to, 'end_location');
+            if ($origin === null || $destination === null) {
+                if ($this->choices && $origin !== null) {
+                    $this->choices['start_location'] = ['query' => $from, 'options' => [], 'resolved' => $this->coordinates($origin['point'])];
+                }
+                if ($this->choices && $destination !== null) {
+                    $this->choices['end_location'] = ['query' => $to, 'options' => [], 'resolved' => $this->coordinates($destination['point'])];
+                }
+
+                return null;
+            }
+            if ($origin['point'] == $destination['point']) {
+                return $this->fail('Start und Ziel ergeben denselben Kartenpunkt. Prüfe beide Orte.');
+            }
+            if (microtime(true) >= $this->deadline) {
+                return $this->fail(self::LIMIT_MESSAGE);
             }
             $response = $this->client()->post('https://api.heigit.org/openrouteservice/v2/directions/driving-car/json', [
                 'coordinates' => [$origin['point'], $destination['point']], 'instructions' => false, 'geometry' => false,
@@ -60,16 +83,15 @@ class DriveRouting
             }
 
             $this->failure = '';
-            return $this->routes[$key] = [
+            return $route = [
                 'distance_km' => round($summary['distance'] / 1000, 2), 'duration_minutes' => (int) ceil($summary['duration'] / 60),
                 'from' => $origin['label'], 'to' => $destination['label'],
                 'from_coordinates' => $origin['point'], 'to_coordinates' => $destination['point'],
             ];
         } catch (ConnectionException) {
-            $this->failure = 'Der Routendienst konnte nicht rechtzeitig erreicht werden.';
-            return null;
+            return $this->fail('Der Routendienst konnte nicht rechtzeitig erreicht werden.');
         } finally {
-            $this->failures[$key] = $this->failure;
+            $this->routes[$key] = ['route' => $route, 'choices' => $this->choices, 'failure' => $this->failure];
             $this->remainingSeconds = $this->deadline - microtime(true);
         }
     }
@@ -90,57 +112,120 @@ class DriveRouting
         return "$step (HTTP $status) · $reason";
     }
 
-    private function place(string $text, string $side): ?array
+    private function fail(string $message): null
     {
-        if (array_key_exists($text, $this->places)) {
-            return $this->places[$text];
-        }
-        if (preg_match('/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/D', $text, $match)
-            && abs((float) $match[1]) <= 90 && abs((float) $match[2]) <= 180) {
-            return $this->places[$text] = ['point' => [(float) $match[2], (float) $match[1]], 'label' => $text];
-        }
-        if (microtime(true) >= $this->deadline) {
-            return null;
-        }
-        $response = $this->client()->get('https://api.heigit.org/pelias/v1/search', ['text' => $text, 'size' => 2]);
-        if (! $response->successful()) {
-            $this->failure = $this->httpFailure("Ortssuche ($side)", $response->status());
-            return null;
-        }
-        $first = $response->json('features.0');
-        $confidence = $first['properties']['confidence'] ?? 0;
-        $second = $response->json('features.1.properties.confidence');
-        $point = $first['geometry']['coordinates'] ?? null;
-        $label = $first['properties']['label'] ?? null;
-        $otherPoint = $response->json('features.1.geometry.coordinates');
-        $samePlace = $label === $response->json('features.1.properties.label')
-            && $this->nearbyPoints($point, $otherPoint);
-        if (! is_numeric($confidence) || $confidence < 0.8
-            || (! $samePlace && $second !== null && $second >= $confidence - 0.05)
-            || ! is_array($point) || count($point) !== 2 || ! is_numeric($point[0] ?? null) || ! is_numeric($point[1] ?? null)
-            || abs($point[0]) > 180 || abs($point[1]) > 90 || ! is_string($label) || blank($label)) {
-            $reason = match (true) {
-                $first === null => 'kein Treffer',
-                ! is_numeric($confidence) || $confidence < 0.8 => 'Treffer zu ungenau',
-                ! $samePlace && $second !== null && $second >= $confidence - 0.05 => 'mehrere ähnliche Treffer',
-                default => 'ungültiger Kartenpunkt',
-            };
-            $this->failure = "$side konnte nicht eindeutig zugeordnet werden ($reason). Gib die genaue Adresse oder Koordinaten (Breitengrad, Längengrad) ein.";
-            return null;
-        }
+        $this->failure = trim($this->failure.' '.$message);
 
-        return $this->places[$text] = ['point' => $point, 'label' => $label];
+        return null;
     }
 
-    private function nearbyPoints(mixed $first, mixed $second): bool
+    private function place(string $text, string $field): ?array
     {
-        foreach ([$first, $second] as $point) {
-            if (! is_array($point) || ! is_numeric($point[0] ?? null) || ! is_numeric($point[1] ?? null)
-                || abs($point[0]) > 180 || abs($point[1]) > 90) {
-                return false;
+        $side = $field === 'start_location' ? 'Start' : 'Ziel';
+        if (! isset($this->places[$text])) {
+            if (preg_match('/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/D', $text, $match)
+                && abs((float) $match[1]) <= 90 && abs((float) $match[2]) <= 180) {
+                $this->places[$text] = ['point' => [(float) $match[2], (float) $match[1]], 'label' => $text];
+            } else {
+                if (microtime(true) >= $this->deadline) {
+                    return $this->fail(self::LIMIT_MESSAGE);
+                }
+                $response = $this->client()->get('https://api.heigit.org/pelias/v1/search', ['text' => $text, 'size' => self::MAX_CHOICES]);
+                if (! $response->successful()) {
+                    return $this->fail($this->httpFailure("Ortssuche ($side)", $response->status()));
+                }
+                $features = $response->json('features');
+                $this->places[$text] = $this->matchPlace(is_array($features) ? array_slice($features, 0, self::MAX_CHOICES) : []);
+            }
+        }
+        $place = $this->places[$text];
+        if (isset($place['point'])) {
+            return $place;
+        }
+        if ($this->interactive && $place['options']) {
+            $this->choices[$field] = ['query' => $text, 'options' => $place['options']];
+            return $this->fail("$side konnte nicht eindeutig zugeordnet werden ({$place['reason']}). Wähle den passenden Kartenpunkt oder ändere die Adresse.");
+        }
+
+        return $this->fail("$side konnte nicht eindeutig zugeordnet werden ({$place['reason']}). Gib die genaue Adresse oder Koordinaten (Breitengrad, Längengrad) ein.");
+    }
+
+    private function matchPlace(array $features): array
+    {
+        $candidates = [];
+        $unusableScores = [];
+        foreach ($features as $index => $feature) {
+            $properties = $feature['properties'] ?? [];
+            $point = $feature['geometry']['coordinates'] ?? null;
+            $score = $properties['confidence'] ?? null;
+            $label = $properties['label'] ?? null;
+            if (! is_numeric($score) || $score < 0.6 || $score > 1
+                || ! is_array($point) || count($point) !== 2 || ! is_numeric($point[0] ?? null) || ! is_numeric($point[1] ?? null)
+                || abs($point[0]) > 180 || abs($point[1]) > 90 || ! is_string($label) || blank($label)
+                || ($feature['geometry']['type'] ?? 'Point') !== 'Point') {
+                // An unusable competing hit is still evidence of ambiguity, never a selectable point.
+                if (is_numeric($score) && $score >= 0.6 && $score <= 1) {
+                    $unusableScores[] = (float) $score;
+                }
+                continue;
+            }
+            $point = [$point[0] + 0, $point[1] + 0];
+            foreach ($candidates as $previous) {
+                if ($label === $previous['label'] && $this->nearbyPoints($point, $previous['point'])) {
+                    continue 2;
+                }
+            }
+            $candidates[$index] = ['point' => $point, 'label' => $label, 'score' => (float) $score, 'properties' => $properties];
+        }
+        // Keep the provider's first-ranked hit; never promote a weak fallback to an automatic match.
+        $first = $candidates[0] ?? null;
+        $otherScores = [...$unusableScores, ...array_column(array_slice($candidates, 1), 'score')];
+        if ($first && $first['score'] >= 0.8 && (! $otherScores || max($otherScores) < $first['score'] - 0.05)) {
+            return ['point' => $first['point'], 'label' => $first['label']];
+        }
+
+        $options = [];
+        foreach ($candidates as $candidate) {
+            $options[] = ['label' => $this->optionLabel($candidate['properties']), 'coordinates' => $this->coordinates($candidate['point'])];
+        }
+        $counts = array_count_values(array_column($options, 'label'));
+        foreach ($options as $index => $option) {
+            if ($counts[$option['label']] > 1) {
+                $options[$index]['label'] .= ' ('.$option['coordinates'].')';
+            }
+        }
+        $reason = match (true) {
+            ! $features => 'kein Treffer',
+            $first && $first['score'] >= 0.8 => 'mehrere ähnliche Treffer',
+            default => 'Treffer zu ungenau',
+        };
+
+        return ['reason' => $reason, 'options' => $options];
+    }
+
+    private function coordinates(array $point): string
+    {
+        return sprintf('%.7F, %.7F', $point[1], $point[0]);
+    }
+
+    private function optionLabel(array $properties): string
+    {
+        $label = trim($properties['label']);
+        $street = is_string($properties['street'] ?? null) ? $properties['street'] : '';
+        if ($street !== '' && is_scalar($properties['housenumber'] ?? null)) {
+            $street .= ' '.$properties['housenumber'];
+        }
+        foreach ([$street, $properties['locality'] ?? null, $properties['region'] ?? null, $properties['country'] ?? null] as $detail) {
+            if (is_string($detail) && filled($detail) && mb_stripos($label, $detail) === false) {
+                $label .= ', '.$detail;
             }
         }
 
+        return mb_substr($label, 0, 220);
+    }
+
+    private function nearbyPoints(array $first, array $second): bool
+    {
         // Separate map datasets can place the same address a few metres apart.
         $north = ($second[1] - $first[1]) * 111320;
         $east = ($second[0] - $first[0]) * 111320 * cos(deg2rad($first[1]));

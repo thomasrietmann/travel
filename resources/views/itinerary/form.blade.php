@@ -43,6 +43,9 @@
         @endif
         <form @if ($drive) id="fahrt" data-drive-submit @endif method="POST" action="{{ $stop->exists ? route('trips.stops.update', [$trip, $stop]) : route('trips.stops.store', $trip) }}" class="surface mt-5 space-y-5 p-4 sm:p-6">
             @csrf
+            @if ($drive && ! empty($routingChoices) && filled($routingChoicesToken ?? null))
+                <input type="hidden" name="route_choices_token" value="{{ $routingChoicesToken }}">
+            @endif
             @if ($stop->exists)
                 @method('PUT')
             @elseif ($booking)

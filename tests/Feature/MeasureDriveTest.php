@@ -74,13 +74,14 @@ class MeasureDriveTest extends TestCase
         $point = fn ($label, $lon) => ['properties' => ['confidence' => 0.9, 'label' => $label], 'geometry' => ['coordinates' => [$lon, 47]]];
         Http::fake(['https://api.heigit.org/pelias/*' => Http::response(['features' => [$point('Bahnhof Nord', 8), $point('Bahnhof Süd', 9)]])]);
         $this->actingAs($trip->user)->post($measure, ['route_version' => $stop->driveRouteVersion()])->assertRedirect($edit);
-        $this->get($edit)->assertOk()->assertSeeText('mehrere ähnliche Treffer')->assertSee('value="Bahnhof"', false)
+        $this->get($edit)->assertOk()->assertSeeText('Bahnhof Nord')->assertSeeText('Bahnhof Süd')->assertSee('value="Bahnhof"', false)
             ->assertSee('name="measure_drive" value="1" checked', false);
         $this->assertNull($stop->refresh()->duration_minutes);
         $stop->update(['start_location' => null]);
         $this->post($measure, ['route_version' => $stop->driveRouteVersion()])->assertRedirect($edit)->assertSessionHas('error');
         $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Fahrorte ergänzen')->assertDontSee($measure);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
     }
 
     public function test_only_editors_of_this_trip_can_measure_a_drive_and_missing_key_does_not_dispatch(): void

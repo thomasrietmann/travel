@@ -48,10 +48,14 @@ class TripPlanningSuggestionsTest extends TestCase
         [$trip, $day, $key, $url] = $this->transferBetweenVisits();
         $routing = $this->mock(DriveRouting::class);
         $routing->failure = 'Ziel konnte nicht eindeutig zugeordnet werden.';
+        $routing->choices = ['end_location' => ['query' => 'Park', 'options' => [
+            ['label' => 'Park Süd', 'coordinates' => '47.1, 8.2'], ['label' => 'Park Nord', 'coordinates' => '47.2, 8.2'],
+        ]]];
         $routing->shouldReceive('measure')->twice()->andReturn(null, ['distance_km' => 30, 'duration_minutes' => 50]);
         $form = route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $day, 'suggestion' => $key]);
         $this->post($url, ['measure_drive' => 1])->assertSessionHasErrors('drive_routing')->assertRedirect($form);
-        $this->get($form)->assertOk()->assertSeeText($routing->failure)->assertSee('value="Museum"', false)->assertSee('value="Park"', false);
+        $this->get($form)->assertOk()->assertSeeText($routing->failure)->assertSee('value="Museum"', false)->assertSee('value="Park"', false)
+            ->assertSeeText('Park Süd')->assertSeeText('Park Nord')->assertSee('name="route_choices_token"', false);
         $this->post($url, ['measure_drive' => 1])->assertSessionHas('error', fn ($message) => str_contains($message, '50 Min.'));
         $this->assertDatabaseCount('itinerary_stops', 2);
     }
