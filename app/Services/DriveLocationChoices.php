@@ -10,6 +10,8 @@ use Illuminate\Validation\ValidationException;
 
 class DriveLocationChoices
 {
+    private const SEARCH_VERSION = 2;
+
     /** Carry the provider's list through retries and separate browser tabs. */
     public static function token(array $choices, Trip $trip, ?ItineraryStop $stop = null): ?string
     {
@@ -18,7 +20,7 @@ class DriveLocationChoices
         }
 
         return Crypt::encryptString(json_encode([
-            'trip' => $trip->id, 'stop' => $stop?->id, 'choices' => $choices,
+            'version' => self::SEARCH_VERSION, 'trip' => $trip->id, 'stop' => $stop?->id, 'choices' => $choices,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
@@ -33,7 +35,7 @@ class DriveLocationChoices
             return [];
         }
 
-        return ($list['trip'] ?? null) === $trip->id && ($list['stop'] ?? null) === $stop?->id ? ($list['choices'] ?? []) : [];
+        return ($list['version'] ?? null) === self::SEARCH_VERSION && ($list['trip'] ?? null) === $trip->id && ($list['stop'] ?? null) === $stop?->id ? ($list['choices'] ?? []) : [];
     }
 
     public static function formData(Trip $trip, ?ItineraryStop $stop = null): array

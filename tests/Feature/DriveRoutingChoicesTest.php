@@ -40,8 +40,7 @@ class DriveRoutingChoicesTest extends TestCase
         $this->assertSame(['47.2000000, 8.5000000', '47.3000000, 8.6000000'], array_column($choices['start_location']['options'], 'coordinates'));
         $labels = array_column($choices['end_location']['options'], 'label');
         $this->assertCount(2, array_unique($labels));
-        $this->assertStringContainsString('Start konnte nicht eindeutig', $routing->failure);
-        $this->assertStringContainsString('Ziel konnte nicht eindeutig', $routing->failure);
+        $this->assertSame('Wähle für Start und Ziel jeweils den passenden Kartenpunkt.', $routing->failure);
         Http::assertSentCount(2);
 
         $from = $choices['start_location']['options'][1]['coordinates'];
@@ -121,6 +120,61 @@ class DriveRoutingChoicesTest extends TestCase
         $this->assertNull($routing->measure('Hotel', '47.0, 8.0'));
         $this->assertStringContainsString('denselben Kartenpunkt', $routing->failure);
         Http::assertSentCount(2);
+    }
+
+    public function test_hotel_to_airport_terminal_uses_matching_street_addresses_for_the_route(): void
+    {
+        $start = 'Holiday Inn Express & Suites Linden – Newark South';
+        $end = 'EWR Terminal A';
+        Http::fake([
+            'https://api.heigit.org/pelias/*' => Http::sequence()->push(['features' => [
+                $this->hit('Holiday Inn Express & Suites, Zanesville, OH, USA', [-82, 40], 1),
+                $this->hit('West Edgar Road, Linden, NJ, USA', [-74.2, 40.62], 1),
+                $this->hit('750 W. Edgar Rd, Linden, NJ, USA', [-74.25, 40.62], 0.95),
+            ]])->push(['features' => [
+                $this->hit('Newark Liberty International Airport, Newark, NJ, USA', [-74.17, 40.69], 1),
+                $this->hit('6 Earhart Dr, Newark, NJ, USA', [-74.18, 40.68], 0.98),
+            ]]),
+            'https://api.heigit.org/openrouteservice/*' => Http::response(['routes' => [['summary' => ['distance' => 15000, 'duration' => 1200]]]]),
+        ]);
+        $routing = new DriveRouting;
+        $routing->interactive = true;
+        $route = $routing->measure($start, $end);
+        $this->assertSame(20, $route['duration_minutes']);
+        $this->assertSame([], $routing->choices);
+        Http::assertSent(fn ($request) => str_contains(urldecode($request->url()), 'text=750 West Edgar Road, Linden, NJ, USA'));
+        Http::assertSent(fn ($request) => str_contains(urldecode($request->url()), 'text=6 Earhart Drive, Newark, NJ, USA'));
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request['coordinates'] === [[-74.25, 40.62], [-74.18, 40.68]]);
+        Http::assertSentCount(3);
+    }
+
+    public function test_terminal_search_rejects_airport_centres_wrong_terminals_and_unrelated_places(): void
+    {
+        Http::fake(['https://api.heigit.org/pelias/*' => Http::sequence()->push(['features' => []])->push(['features' => [
+            $this->hit('Newark Liberty International Airport, Newark, NJ', [-74, 40], 1),
+            $this->hit('EWR Betriebsstelle, Austria', [10, 47], 1),
+            $this->hit('Terminal B, EWR, Parking Lot A', [-74, 40], 1),
+            $this->hit('Terminal A, JFK', [-73, 40], 1),
+        ]])]);
+        $routing = new DriveRouting;
+        $routing->interactive = true;
+        $this->assertNull($routing->measure('40.6, -74.2', 'EWR Terminal A'));
+        $this->assertSame([], $routing->choices);
+        $this->assertStringContainsString('EWR Terminal A', $routing->failure);
+        Http::assertSentCount(2);
+    }
+
+    public function test_other_branches_are_filtered_even_when_the_provider_ranks_them_above_the_local_hotel(): void
+    {
+        $wrong = array_fill(0, 6, $this->hit('Grand Hotel, Bern', [7.44, 46.95], 1));
+        Http::fake(['https://api.heigit.org/pelias/*' => Http::response(['features' => [
+            ...$wrong, $this->hit('Grand Hôtel, Genève', [6.14, 46.2], 0.72),
+        ]])]);
+        $routing = new DriveRouting;
+        $routing->interactive = true;
+        $this->assertNull($routing->measure('Grand Hotel Genève', '46.19, 6.15'));
+        $this->assertSame(['Grand Hôtel, Genève'], array_column($routing->choices['start_location']['options'], 'label'));
+        Http::assertSentCount(1);
     }
 
     private function hit(string $label, array $coordinates, float $score = 0.95, array $address = []): array

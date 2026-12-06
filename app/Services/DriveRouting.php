@@ -57,6 +57,9 @@ class DriveRouting
             // Resolve both selectable endpoints during the same explicit request.
             $destination = $this->place($to, 'end_location');
             if ($origin === null || $destination === null) {
+                if (! empty($this->choices['start_location']['options']) && ! empty($this->choices['end_location']['options'])) {
+                    $this->failure = 'Wähle für Start und Ziel jeweils den passenden Kartenpunkt.';
+                }
                 if ($this->choices && $origin !== null) {
                     $this->choices['start_location'] = ['query' => $from, 'options' => [], 'resolved' => $this->coordinates($origin['point'])];
                 }
@@ -127,15 +130,25 @@ class DriveRouting
                 && abs((float) $match[1]) <= 90 && abs((float) $match[2]) <= 180) {
                 $this->places[$text] = ['point' => [(float) $match[2], (float) $match[1]], 'label' => $text];
             } else {
-                if (microtime(true) >= $this->deadline) {
-                    return $this->fail(self::LIMIT_MESSAGE);
+                foreach (DrivePlaceSearch::queries($text) as $query => $terms) {
+                    if (microtime(true) >= $this->deadline) {
+                        return $this->fail(self::LIMIT_MESSAGE);
+                    }
+                    $size = $terms ? 15 : self::MAX_CHOICES;
+                    $response = $this->client()->get('https://api.heigit.org/pelias/v1/search', ['text' => $query, 'size' => $size]);
+                    if (! $response->successful()) {
+                        return $this->fail($this->httpFailure("Ortssuche ($side)", $response->status()));
+                    }
+                    $features = $response->json('features');
+                    $features = is_array($features) ? array_slice($features, 0, $size) : [];
+                    $relevant = array_filter($features, fn ($hit) => is_array($hit['properties'] ?? null)
+                        && DrivePlaceSearch::matches($terms, $hit['properties']));
+                    $place = $this->matchPlace(array_values($relevant));
+                    if (isset($place['point']) || $place['options']) {
+                        break;
+                    }
                 }
-                $response = $this->client()->get('https://api.heigit.org/pelias/v1/search', ['text' => $text, 'size' => self::MAX_CHOICES]);
-                if (! $response->successful()) {
-                    return $this->fail($this->httpFailure("Ortssuche ($side)", $response->status()));
-                }
-                $features = $response->json('features');
-                $this->places[$text] = $this->matchPlace(is_array($features) ? array_slice($features, 0, self::MAX_CHOICES) : []);
+                $this->places[$text] = $place;
             }
         }
         $place = $this->places[$text];
@@ -145,6 +158,10 @@ class DriveRouting
         if ($this->interactive && $place['options']) {
             $this->choices[$field] = ['query' => $text, 'options' => $place['options']];
             return $this->fail("$side konnte nicht eindeutig zugeordnet werden ({$place['reason']}). Wähle den passenden Kartenpunkt oder ändere die Adresse.");
+        }
+
+        if ($place['reason'] === 'kein Treffer') {
+            return $this->fail("$side: kein Treffer für «{$text}». Ergänze Strasse und Ort.");
         }
 
         return $this->fail("$side konnte nicht eindeutig zugeordnet werden ({$place['reason']}). Gib die genaue Adresse oder Koordinaten (Breitengrad, Längengrad) ein.");
@@ -185,7 +202,7 @@ class DriveRouting
         }
 
         $options = [];
-        foreach ($candidates as $candidate) {
+        foreach (array_slice($candidates, 0, self::MAX_CHOICES) as $candidate) {
             $options[] = ['label' => $this->optionLabel($candidate['properties']), 'coordinates' => $this->coordinates($candidate['point'])];
         }
         $counts = array_count_values(array_column($options, 'label'));
@@ -215,7 +232,15 @@ class DriveRouting
         if ($street !== '' && is_scalar($properties['housenumber'] ?? null)) {
             $street .= ' '.$properties['housenumber'];
         }
-        foreach ([$street, $properties['locality'] ?? null, $properties['region'] ?? null, $properties['country'] ?? null] as $detail) {
+        $details = [$street, $properties['locality'] ?? null];
+        $components = array_map('trim', explode(',', mb_strtolower($label)));
+        foreach (['region', 'country'] as $field) {
+            $code = $properties[$field.'_a'] ?? null;
+            if (! is_string($code) || ! in_array(mb_strtolower($code), $components, true)) {
+                $details[] = $properties[$field] ?? null;
+            }
+        }
+        foreach ($details as $detail) {
             if (is_string($detail) && filled($detail) && mb_stripos($label, $detail) === false) {
                 $label .= ', '.$detail;
             }

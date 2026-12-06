@@ -274,7 +274,7 @@ class TripPlannerTest extends TestCase
         ]]];
         Http::fake([
             'https://api.heigit.org/pelias/v1/search*' => Http::sequence()
-                ->push($place('See Hotel, Luzern', [8.3, 47.0]))->push($place('Park West, Luzern', [8.4, 47.1])),
+                ->push($place('See Hotel, Luzern', [8.3, 47.0]))->push($place('Eingang West, Park Luzern', [8.4, 47.1])),
             'https://api.heigit.org/openrouteservice/v2/directions/driving-car/json' => Http::response([
                 'routes' => [['summary' => ['distance' => 12345, 'duration' => 1261]]],
             ]),
@@ -331,10 +331,10 @@ class TripPlannerTest extends TestCase
         $this->get($url)->assertOk()->assertViewIs('trips.show')->assertViewHas('openDay', self::DAY)
             ->assertSeeText('Plane die Fahrt von Hotel am See nach Eingang West.');
         Http::assertNothingSent();
-        $geo = fn ($point) => ['features' => [['geometry' => ['coordinates' => $point], 'properties' => ['label' => 'Ort', 'confidence' => 1]]]];
+        $geo = fn ($point, $name) => ['features' => [['geometry' => ['coordinates' => $point], 'properties' => ['label' => $name, 'confidence' => 1]]]];
         Http::fake([
-            'https://api.heigit.org/pelias/*' => Http::sequence()->push($geo([8, 47]))->push($geo([8.1, 47]))
-                ->push($geo([8, 47]))->push($geo([8.1, 47])),
+            'https://api.heigit.org/pelias/*' => Http::sequence()->push($geo([8, 47], 'Hotel am See'))->push($geo([8.1, 47], 'Park West, Eingang West'))
+                ->push($geo([8, 47], 'Hotel am See'))->push($geo([8.1, 47], 'Park West, Eingang West')),
             'https://api.heigit.org/openrouteservice/*' => Http::sequence()
                 ->push(['routes' => [['summary' => ['distance' => 10000, 'duration' => 1200]]]])
                 ->push(['routes' => [['summary' => ['distance' => 10000, 'duration' => 3000]]]]),
@@ -355,9 +355,9 @@ class TripPlannerTest extends TestCase
         $trip = $this->trip();
         config(['ai.routing_key' => 'test-key']);
         $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturn($this->plan(self::DRIVE));
-        $point = fn ($lon) => ['features' => [['properties' => ['confidence' => 1, 'label' => 'Testort'], 'geometry' => ['coordinates' => [$lon, 47]]]]];
+        $point = fn ($lon, $label) => ['features' => [['properties' => ['confidence' => 1, 'label' => $label], 'geometry' => ['coordinates' => [$lon, 47]]]]];
         Http::fake([
-            'https://api.heigit.org/pelias/*' => Http::sequence()->push(['features' => []])->push($point(8))->push($point(9)),
+            'https://api.heigit.org/pelias/*' => Http::sequence()->push(['features' => []])->push($point(8, 'Hotelstrasse 1'))->push($point(9, 'Flughafenstrasse 2')),
             'https://api.heigit.org/openrouteservice/*' => Http::response(['routes' => [['summary' => ['distance' => 13000, 'duration' => 1200]]]]),
         ]);
         $this->actingAs($trip->user)->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
