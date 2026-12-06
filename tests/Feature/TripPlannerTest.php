@@ -373,7 +373,7 @@ class TripPlannerTest extends TestCase
         config(['ai.routing_key' => 'test-key']);
         $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturn($this->plan(self::DRIVE));
         $candidate = ['properties' => ['confidence' => 1, 'label' => 'Hotel'], 'geometry' => ['coordinates' => [8, 47]]];
-        Http::fake(['https://api.heigit.org/pelias/v1/search*' => Http::response(['features' => [$candidate, $candidate]])]);
+        Http::fake(['https://api.heigit.org/pelias/v1/search*' => Http::response(['features' => [$candidate, [...$candidate, 'geometry' => ['coordinates' => [9, 47]]]]])]);
         $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
         $draft = TripPlanningDraft::sole();
         $this->assertNull($draft->content['suggestions'][0]['route']);

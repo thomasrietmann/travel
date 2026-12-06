@@ -16,7 +16,7 @@
                 <a target="_blank" rel="noopener noreferrer" class="text-sm underline" href="https://www.google.com/maps/dir/?{{ http_build_query(['api' => 1, 'origin' => $idea['route']['from'], 'destination' => $idea['route']['to'], 'travelmode' => 'driving']) }}">Start und Ziel in Google Maps öffnen</a>
                 <p class="text-xs text-slate-600">{{ $idea['route']['from'] }} → {{ $idea['route']['to'] }} · © openrouteservice.org by HeiGIT · © OpenStreetMap contributors</p>
             @elseif ($idea['category'] === 'drive' && ! empty($draft['routing']))
-                <p class="mt-2 text-sm text-slate-600">Fahrdaten offen. Prüfe die Start- und Zieladresse oder ergänze die Werte nach dem Anlegen.</p>
+                <p class="mt-2 text-sm text-slate-600">Fahrdaten offen. {{ $idea['routing_error'] ?? 'Prüfe die Start- und Zieladresse.' }}</p>
             @endif
             @if (! empty($idea['anchors']))
                 <details class="mt-2 text-sm text-slate-600">

@@ -13,6 +13,22 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
+Artisan::command('routing:check', function () {
+    $routing = new \App\Services\DriveRouting;
+    foreach ([
+        'Fahrstrecke mit festen Kartenpunkten' => ['47.3781, 8.5402', '47.3664, 8.5476'],
+        'Ortssuche und Fahrstrecke' => ['Bahnhofstrasse 1, Zürich, Schweiz', 'Bahnhofplatz 1, Zürich, Schweiz'],
+    ] as $label => [$from, $to]) {
+        $route = $routing->measure($from, $to);
+        if (! $route) {
+            $this->error($label.' · '.$routing->failure);
+            return 1;
+        }
+        $this->info($label.' · '.$route['distance_km'].' km · '.$route['duration_minutes'].' Min.');
+    }
+    return 0;
+})->purpose('Prüft die konfigurierte Routenberechnung mit öffentlichen Beispielorten');
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

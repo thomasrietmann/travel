@@ -10,6 +10,20 @@ use Tests\TestCase;
 
 class TripDayPlanningTest extends TestCase
 {
+    public function test_routing_check_distinguishes_driving_access_from_geocoding_access(): void
+    {
+        config(['ai.routing_key' => 'test-key']);
+        Http::fake([
+            'https://api.heigit.org/openrouteservice/*' => Http::response(['routes' => [['summary' => ['distance' => 2400, 'duration' => 270]]]]),
+            'https://api.heigit.org/pelias/*' => Http::response([], 403),
+        ]);
+        $this->artisan('routing:check')->expectsOutputToContain('2.4 km · 5 Min.')
+            ->expectsOutputToContain('Ortssuche (Start) (HTTP 403)')->assertExitCode(1);
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && $request['coordinates'] === [[8.5402, 47.3781], [8.5476, 47.3664]]);
+        Http::assertSentCount(2);
+    }
+
     public function test_drive_calculation_saves_missing_values_and_keeps_manual_values_on_edit(): void
     {
         $trip = Trip::factory()->create();

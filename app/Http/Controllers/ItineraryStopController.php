@@ -116,9 +116,10 @@ class ItineraryStopController extends Controller
         $data = $request->validated();
         if ($data['kind'] === 'drive' && $request->boolean('measure_drive')
             && (! isset($data['distance_km']) || ! isset($data['duration_minutes']))) {
-            $route = app(DriveRouting::class)->measure($data['start_location'], $data['end_location']);
+            $routing = app(DriveRouting::class);
+            $route = $routing->measure($data['start_location'], $data['end_location']);
             if (! $route) {
-                throw ValidationException::withMessages(['distance_km' => 'Die Route konnte nicht berechnet werden. Prüfe Start und Ziel oder trage Distanz und Fahrzeit ein.']);
+                throw ValidationException::withMessages(['distance_km' => $routing->failure ?: 'Die Route konnte nicht berechnet werden.']);
             }
             $data['distance_km'] ??= $route['distance_km'];
             $data['duration_minutes'] ??= $route['duration_minutes'];

@@ -99,6 +99,9 @@ class TripPlanner
         foreach ($reviewed['suggestions'] as $index => &$idea) {
             if ($routing && $idea['category'] === 'drive') {
                 $idea['route'] = $this->measureDrive($routing, $context, $idea);
+                if (! $idea['route']) {
+                    $idea['routing_error'] = $routing->failure;
+                }
                 if (($idea['route']['window']['fits'] ?? true) === false) {
                     $transferConflicts[] = $this->transferConflict($idea, $idea['route']);
                     unset($reviewed['suggestions'][$index]);
@@ -177,9 +180,10 @@ class TripPlanner
             $idea = $draft->content['suggestions'][$index] ?? null;
             abort_unless(($idea['category'] ?? null) === 'drive', 422);
             if (! in_array($index, $draft->content['accepted'], true)) {
-                $measured = (new DriveRouting)->measure($input['from_location'], $input['to_location']);
+                $routing = new DriveRouting;
+                $measured = $routing->measure($input['from_location'], $input['to_location']);
                 if (! $measured) {
-                    return 'Die Route ist weiterhin offen. Prüfe Strasse, Hausnummer und Ort für Start und Ziel.';
+                    return $routing->failure;
                 }
             }
         }
