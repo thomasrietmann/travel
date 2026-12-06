@@ -128,7 +128,7 @@ Den [bestätigten Metanet-Cache-Ablauf](DEPLOY_METANET.md#6-webfreigabe-und-smok
 
 ### KI-Reiseplanung im Web prüfen
 
-Für die Abnahme eine eigene Testreise mit einem datierten Flug, einem Hotel und einem Parkeintritt verwenden. Mit eingerichtetem Staging-API-Schlüssel unter **Tagesplan → KI-Reiseplaner** eine Essenspause nach dem Eintritt anfordern. Prüfen, dass die Ortszeiten stimmen und der Agent die gebuchte Unterkunft berücksichtigt. Bei aktivierter Webrecherche die Quelle am Vorschlag öffnen. Damit sind auch der Modellzugang und die Antwortzeit über den Webserver geprüft.
+Für die Abnahme eine eigene Testreise mit einem datierten Flug, einem Hotel und einem Parkeintritt verwenden. Mit eingerichtetem Staging-API-Schlüssel unter **Tagesplan → Restaurant finden** eine Essenspause nach dem Eintritt anfordern. Prüfen, dass die Ortszeiten stimmen und der Agent die gebuchte Unterkunft berücksichtigt. Bei aktivierter Webrecherche die Quelle am Vorschlag öffnen. Damit sind auch der Modellzugang und die Antwortzeit über den Webserver geprüft.
 
 Einen datierten Vorschlag übernehmen und die Buchungsliste mit dem Ausgangsstand vergleichen. Der neue Eintrag muss im Tagesplan bearbeitbar sein. Einen weiteren Entwurf erstellen, dann in einem zweiten Tab einen Fixpunkt ändern. Beim anschliessenden Übernahmeversuch muss der Planer auf die geänderten Reisedaten hinweisen.
 

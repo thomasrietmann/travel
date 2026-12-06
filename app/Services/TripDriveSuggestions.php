@@ -7,7 +7,7 @@ use Illuminate\Support\Collection;
 
 class TripDriveSuggestions
 {
-    public function forTrip(Trip $trip): array
+    public function forTrip(Trip $trip, ?Collection $days = null): array
     {
         $bookings = $trip->active_bookings->sortBy('id');
         $stopsByBooking = $trip->stops->sortBy('id')->groupBy('booking_id');
@@ -25,9 +25,6 @@ class TripDriveSuggestions
                     ];
                 }
             }
-        }
-        if (! $hotels) {
-            return [];
         }
 
         $suggestions = [];
@@ -52,6 +49,27 @@ class TripDriveSuggestions
             $place = $activity->start_location;
             $suggestions[$date][] = $this->hotelRoute($place, $hotel, 'Vom Hotel zu «'.$activity->title.'»', $hotel['timezone'], fromHotel: true);
             $suggestions[$date][] = $this->hotelRoute($place, $hotel, 'Nach «'.$activity->title.'» zurück zum Hotel', $activity->start_timezone);
+        }
+
+        // A timed pair of visits can need a transfer even on a trip without a hotel.
+        $days ??= app(TripItinerary::class)->forTrip($trip)['days'];
+        foreach ($days as $date => $events) {
+            foreach ($events->sliding(2) as $pair) {
+                $first = $pair->first()['stop'];
+                $next = $pair->last()['stop'];
+                if ($first?->kind !== 'activity' || $next?->kind !== 'activity'
+                    || ! $first->end_time || ! $next->start_time
+                    || ! $first->start_location || ! $next->start_location) {
+                    continue;
+                }
+                $from = $first->start_location;
+                $to = $next->start_location;
+                $suggestions[$date][] = [
+                    'key' => $this->key($from, $to), 'from' => $from, 'to' => $to,
+                    'fromLabel' => $from, 'toLabel' => $to, 'timezone' => $first->start_timezone,
+                    'reason' => 'Zwischen «'.$first->title.'» und «'.$next->title.'»',
+                ];
+            }
         }
 
         $planned = [];

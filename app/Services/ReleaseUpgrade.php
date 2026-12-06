@@ -20,6 +20,7 @@ class ReleaseUpgrade
         '2026_12_03_000003_add_share_roles_and_countdown_selection',
         '2026_12_06_000001_add_planning_fields_to_itinerary_stops',
         '2026_12_06_000002_create_trip_planning_drafts',
+        '2026_12_06_000003_create_planning_session_cleanup',
     ];
 
     /** Refuse a fresh install, unexpected migrations, or a partially applied MySQL DDL change. */
@@ -57,7 +58,8 @@ class ReleaseUpgrade
             || $imports !== array_fill(0, 2, in_array(self::MIGRATIONS[6], $ran, true))
             || $sharing !== array_fill(0, 3, in_array(self::MIGRATIONS[7], $ran, true))
             || $planning !== array_fill(0, 4, in_array(self::MIGRATIONS[8], $ran, true))
-            || $drafts !== array_fill(0, 3, in_array(self::MIGRATIONS[9], $ran, true))) {
+            || $drafts !== array_fill(0, 3, in_array(self::MIGRATIONS[9], $ran, true))
+            || Schema::hasTable('planning_session_cleanup') !== in_array(self::MIGRATIONS[10], $ran, true)) {
             throw new DomainException('Partielle oder fremde Schemaänderung erkannt. Nicht blind wiederholen; Schema und migrations-Tabelle prüfen.');
         }
         if ($second[0] && ! DB::table('email_identity_lock')->where('id', 1)->exists()) {

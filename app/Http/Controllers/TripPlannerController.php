@@ -5,42 +5,21 @@ namespace App\Http\Controllers;
 use App\Exceptions\AiBudgetExceeded;
 use App\Exceptions\ProcessLockBusy;
 use App\Models\Trip;
-use App\Models\TripPlanningDraft;
 use App\Services\ProcessLock;
 use App\Services\TripPlanner;
 use App\Services\TripPlanningAgent;
-use App\Services\TripPlanningContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\View\View;
 use RuntimeException;
 
 class TripPlannerController extends Controller
 {
-    public function show(Request $request, Trip $trip, TripPlanningContext $planningContext): View
-    {
-        $this->authorize('update', $trip);
-        $context = $planningContext->forTrip($trip);
-        $selection = $request->validate(['day' => $this->dayRules($context['trip'])]);
-        $contextVersion = TripPlanningDraft::fingerprint($context);
-        $saved = TripPlanningDraft::forPlanner($trip, $request->user()->id)->first();
-        $draft = $saved ? [
-            ...$saved->content, 'id' => $saved->id,
-            'stale' => $saved->fingerprint !== $contextVersion,
-        ] : null;
-
-        return view('planner.show', [
-            'trip' => $trip, 'context' => $context, 'contextVersion' => $contextVersion,
-            'selectedDay' => $selection['day'] ?? null, 'draft' => $draft, 'focusOptions' => TripPlanner::FOCUS_OPTIONS,
-        ]);
-    }
-
     public function generate(Request $request, Trip $trip, TripPlanner $planner, TripPlanningAgent $agent, ProcessLock $lock): RedirectResponse
     {
         $this->authorize('update', $trip);
         $input = $request->validate([
-            'day' => $this->dayRules($trip->planningDates()),
+            'day' => TripPlanner::dayRules($trip->planningDates()),
             'routing' => ['sometimes', 'boolean'],
             'context_version' => ['bail', 'required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
             'destination' => [Rule::requiredIf($request->boolean('research')), 'nullable', 'string', 'max:255'],
@@ -57,7 +36,7 @@ class TripPlannerController extends Controller
             'destination' => $input['destination'] ?? '', 'focus' => $input['focus'],
             'wishes' => $input['wishes'] ?? '', 'research' => $request->boolean('research'),
         ];
-        $redirect = redirect()->route('trips.planner.show', $trip);
+        $redirect = redirect()->route('trips.planner.show', [$trip, 'day' => $settings['day']]);
         if (! filled(config('ai.openai.api_key'))) {
             return $redirect->withInput($input)->with('error', 'Für den KI-Reiseplaner fehlt der OpenAI-API-Schlüssel.');
         }
@@ -77,21 +56,15 @@ class TripPlannerController extends Controller
         return $redirect->withFragment('vorschlaege');
     }
 
-    private function dayRules(array $trip): array
-    {
-        return array_filter([
-            'bail', 'nullable', 'date_format:Y-m-d',
-            $trip['start_date'] ? 'after_or_equal:'.$trip['start_date'] : null,
-            $trip['end_date'] ? 'before_or_equal:'.$trip['end_date'] : null,
-        ]);
-    }
-
     public function apply(Request $request, Trip $trip, int $index, TripPlanner $planner): RedirectResponse
     {
         $this->authorize('update', $trip);
-        $request->validate(['draft_id' => ['required', 'integer', 'min:1']]);
+        $input = $request->validate([
+            'draft_id' => ['required', 'integer', 'min:1'],
+            'day' => TripPlanner::dayRules($trip->planningDates()),
+        ]);
         $message = $planner->apply($trip, $request->user(), $request->integer('draft_id'), $index);
 
-        return redirect()->route('trips.planner.show', $trip)->withFragment('vorschlaege')->with('status', $message);
+        return redirect()->route('trips.planner.show', [$trip, 'day' => $input['day'] ?? null])->withFragment('vorschlaege')->with('status', $message);
     }
 }

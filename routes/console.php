@@ -6,9 +6,11 @@ use App\Models\User;
 use App\Services\EmailIdentity;
 use App\Services\IncomingMailImporter;
 use App\Services\MailImportLogger;
+use App\Services\PlanningSession;
 use App\Services\ProcessLock;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 Artisan::command('inspire', function () {
@@ -83,3 +85,13 @@ Artisan::command('mail:retry {id}', function () {
         return 0;
     });
 })->purpose('Retry a retained mail after resolving its error');
+
+Artisan::command('planner:cleanup', function (PlanningSession $sessions) {
+    $ids = DB::table('planning_session_cleanup')
+        ->where('retry_after', '<=', now())->orderBy('retry_after')->limit(50)->pluck('session_id');
+    $ok = true;
+    foreach ($ids as $id) {
+        $ok = $sessions->delete($id) && $ok;
+    }
+    return $ok ? 0 : 1;
+})->purpose('Ausstehende OpenAI-Planungssitzungen löschen')->everyFiveMinutes()->withoutOverlapping();

@@ -10,6 +10,8 @@ use Tests\TestCase;
 
 class TripPlanningAgentTest extends TestCase
 {
+    use \Tests\Support\FakesPlanningSession;
+
     private const URL = 'https://api.openai.com/v1/responses';
 
     private const CANDIDATE = [
@@ -31,9 +33,9 @@ class TripPlanningAgentTest extends TestCase
         config(['ai.openai.api_key' => 'test-only', 'ai.openai.planner_model' => 'test-planner']);
     }
 
-    public function test_plan_replays_checked_candidates_and_encrypted_reasoning_without_writes(): void
+    public function test_native_delegation_uses_only_disclosed_fields_and_deletes_the_session(): void
     {
-        Http::fake([self::URL => Http::sequence()->push($this->toolResponse())->push($this->answer())]);
+        $this->sessionFake([self::CANDIDATE], $this->answer());
         $result = $this->generate(function ($candidates) {
             $this->assertSame([self::CANDIDATE], $candidates);
 
@@ -42,24 +44,22 @@ class TripPlanningAgentTest extends TestCase
         $this->assertSame([], $result['suggestions'][0]['sources']);
         $this->assertSame('Essen am Fluss', $result['suggestions'][0]['title']);
         $this->assertArrayNotHasKey('source_ids', $result['suggestions'][0]);
-        [$first, $final] = Http::recorded()->pluck(0);
-        $this->assertCount(2, Http::recorded());
-        foreach ([$first, $final] as $request) {
-            $this->assertFalse($request['store']);
-            $this->assertSame('test-planner', $request['model']);
-            $this->assertStringContainsString('Eintritt 1', $request->body());
-            $this->assertStringContainsString('Mittagspause am Fluss', $request->body());
+        $create = Http::recorded()->first()[0];
+        $this->assertSame('test-planner', $create['agent']['model']);
+        $this->assertTrue($create['agent']['multi_agent']['enabled']);
+        $this->assertSame('none', $create['environment']['type']);
+        $this->assertSame(['load_trip', 'check_plan'], array_column($create['agent']['tools'], 'name'));
+        $this->assertStringNotContainsString('Mittagspause am Fluss', $create->body());
+        [$brief, $checks] = $this->toolResults();
+        $this->assertSame('Mittagspause am Fluss', $brief['reiseauftrag']['wishes']);
+        $this->assertSame('Eintritt 1', $brief['reiseauftrag']['bookings'][0]['title']);
+        $this->assertSame(['checks' => [['index' => 0, 'fits' => true]]], $checks);
+        foreach (Http::recorded()->pluck(0) as $request) {
+            $this->assertTrue($request->hasHeader('OpenAI-Beta', 'agents=v1'));
             $this->assertStringNotContainsString('private-', $request->body());
-            $this->assertArrayNotHasKey('previous_response_id', $request->data());
         }
-        $this->assertSame('check_plan', $first['tool_choice']['name']);
-        $this->assertSame(['reasoning.encrypted_content'], $first['include']);
-        $this->assertSame('encrypted-test', $final['input'][1]['encrypted_content']);
-        $this->assertSame('function_call', $final['input'][2]['type']);
-        $this->assertSame('call-trip', $final['input'][3]['call_id']);
-        $this->assertSame(['checks' => [['index' => 0, 'fits' => true]]], json_decode($final['input'][3]['output'], true));
-        $this->assertSame('none', $final['tool_choice']);
-        $this->assertTrue($final['text']['format']['strict']);
+        $this->assertSame('DELETE', Http::recorded()->last()[0]->method());
+        $this->assertDatabaseEmpty('planning_session_cleanup');
         $this->assertDatabaseEmpty('bookings');
         $this->assertDatabaseEmpty('itinerary_stops');
     }
@@ -77,19 +77,16 @@ class TripPlanningAgentTest extends TestCase
                 ['url' => 'https://someone:password@basel.com/private'], ['url' => $url],
             ]],
         ]);
-        Http::fake([self::URL => Http::sequence()->push($research)->push($this->toolResponse())->push($this->answer(['source_ids' => [1]]))]);
+        $this->sessionFake([self::CANDIDATE], $this->answer(['source_ids' => [1]]), [self::URL => Http::response($research)]);
         $result = $this->generate(research: true);
         $this->assertSame([['url' => $url, 'title' => 'Basel Tourismus']], $result['suggestions'][0]['sources']);
-        [$search, $plan, $final] = Http::recorded()->pluck(0);
+        $search = Http::recorded()->first()[0];
         $this->assertSame(['destination' => 'Basel', 'focus' => 'Verpflegung'], json_decode($search['input'], true));
         $this->assertSame('required', $search['tool_choice']);
         $this->assertSame('web_search', $search['tools'][0]['type']);
         $this->assertSame(3, $search['max_tool_calls']);
-        foreach ([$plan, $final] as $privateRequest) {
-            $this->assertSame(['function'], array_column($privateRequest['tools'], 'type'));
-            $this->assertStringNotContainsString('javascript:', $privateRequest->body());
-            $this->assertStringNotContainsString('127.0.0.1', $privateRequest->body());
-        }
+        $private = $this->toolResults()[0];
+        $this->assertSame([['id' => 1, 'url' => $url, 'title' => 'Basel Tourismus']], $private['recherche']['sources']);
     }
 
     #[DataProvider('invalidOutput')]
@@ -103,13 +100,8 @@ class TripPlanningAgentTest extends TestCase
             'extra-field' => ['booking_reference' => 'not-allowed'],
             default => [],
         };
-        $response = match ($case) {
-            'invalid-json' => $this->message('oops'),
-            'incomplete' => ['status' => 'incomplete', 'output' => []],
-            'refused' => ['status' => 'completed', 'output' => [['type' => 'message', 'content' => [['type' => 'refusal']]]]],
-            default => $this->answer($candidate),
-        };
-        Http::fake([self::URL => Http::sequence()->push($this->toolResponse())->push($response)]);
+        $response = $case === 'invalid-json' ? 'oops' : $this->answer($candidate);
+        $this->sessionFake([self::CANDIDATE], $response);
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('gültigen Planungsvorschlag');
         $this->generate();
@@ -117,39 +109,58 @@ class TripPlanningAgentTest extends TestCase
 
     public static function invalidOutput(): array
     {
-        return array_map(fn ($case) => [$case], ['date', 'invalid-calendar', 'drive', 'sources', 'extra-field', 'invalid-json', 'incomplete', 'refused']);
+        return array_map(fn ($case) => [$case], ['date', 'invalid-calendar', 'drive', 'sources', 'extra-field', 'invalid-json']);
     }
 
     public function test_unknown_tool_is_never_called(): void
     {
-        $response = $this->toolResponse();
-        $response['output'][1]['name'] = 'make_booking';
-        Http::fake([self::URL => Http::response($response)]);
+        $this->sessionFake([], '{}', tool: 'make_booking');
         try {
             $this->generate(fn () => $this->fail('Unknown tool ran'));
             $this->fail('Unknown tool was accepted');
         } catch (RuntimeException $error) {
-            $this->assertStringContainsString('gültigen Planungsvorschlag', $error->getMessage());
-            Http::assertSentCount(1);
+            $this->assertStringContainsString('nicht abschliessen', $error->getMessage());
+            $this->assertSame('DELETE', Http::recorded()->last()[0]->method());
         }
     }
 
-    public function test_budget_is_charged_for_each_request(): void
+    public function test_failed_root_turn_leaves_failed_deletion_for_cleanup(): void
     {
-        config(['ai.daily_limit' => 1]);
-        Http::fake([self::URL => Http::response($this->toolResponse())]);
+        $this->sessionFake([self::CANDIDATE], $this->answer(), turnStatus: 'failed', deleteStatus: 503);
         try {
             $this->generate();
-            $this->fail('Expected exhausted budget');
+            $this->fail('Failed turn accepted');
         } catch (RuntimeException $error) {
-            $this->assertStringContainsString('tägliche AI-Limit', $error->getMessage());
+            $this->assertStringContainsString('nicht abschliessen', $error->getMessage());
+            $this->assertDatabaseHas('planning_session_cleanup', ['session_id' => 'sess_test']);
         }
-        Http::assertSentCount(1);
+        $this->artisan('planner:cleanup')->assertSuccessful();
+        $this->assertDatabaseEmpty('planning_session_cleanup');
+    }
+
+    public function test_result_requires_native_delegation(): void
+    {
+        $this->sessionFake([self::CANDIDATE], $this->answer(), delegated: false);
+        try {
+            $this->generate();
+            $this->fail('Undelegated answer accepted');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('nicht abschliessen', $error->getMessage());
+            $this->assertDatabaseEmpty('planning_session_cleanup');
+        }
+    }
+
+    public function test_budget_is_checked_before_starting_session(): void
+    {
+        config(['ai.daily_limit' => 1]);
+        app(\App\Services\AiBudget::class)->consume(503);
+        $this->expectExceptionMessage('tägliche AI-Limit');
+        $this->generate();
     }
 
     public function test_http_errors_are_generic(): void
     {
-        Http::fake([self::URL => Http::response('private-provider-error', 400)]);
+        Http::fake([self::SESSIONS => Http::response('private-provider-error', 400)]);
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('OpenAI konnte die Reiseplanung nicht abschliessen.');
         $this->generate();
@@ -161,20 +172,11 @@ class TripPlanningAgentTest extends TestCase
             $callback ?? fn () => ['checks' => [['index' => 0, 'fits' => true]]]);
     }
 
-    private function toolResponse(): array
-    {
-        return ['status' => 'completed', 'output' => [
-            ['type' => 'reasoning', 'summary' => [], 'encrypted_content' => 'encrypted-test'],
-            ['type' => 'function_call', 'name' => 'check_plan', 'call_id' => 'call-trip',
-                'arguments' => json_encode(['suggestions' => [self::CANDIDATE]])],
-        ]];
-    }
-
-    private function answer(array $changes = []): array
+    private function answer(array $changes = []): string
     {
         $suggestion = [...self::CANDIDATE, 'description' => 'Pause für ein gemeinsames Essen.', 'source_ids' => [], ...$changes];
 
-        return $this->message(json_encode(['suggestions' => [$suggestion], 'questions' => []]));
+        return json_encode(['suggestions' => [$suggestion], 'questions' => []]);
     }
 
     private function message(string $text, array $annotations = []): array

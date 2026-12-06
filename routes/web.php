@@ -59,7 +59,7 @@ Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
     Route::delete('/settings/birthdays/{birthday}', [SettingsController::class, 'destroyBirthday'])->name('settings.birthdays.destroy');
 
     Route::resource('trips', TripController::class);
-    Route::get('/trips/{trip}/planner', [TripPlannerController::class, 'show'])->name('trips.planner.show');
+    Route::get('/trips/{trip}/planner', [TripController::class, 'show'])->name('trips.planner.show');
     Route::post('/trips/{trip}/planner', [TripPlannerController::class, 'generate'])->middleware('throttle:ai-import')->name('trips.planner.generate');
     Route::post('/trips/{trip}/planner/suggestions/{index}', [TripPlannerController::class, 'apply'])->whereNumber('index')->name('trips.planner.apply');
     Route::resource('trips.stops', ItineraryStopController::class)->scoped()->except(['index', 'show']);

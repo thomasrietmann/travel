@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Requests\TripRequest;
 use App\Models\BookingImport;
 use App\Models\Trip;
+use App\Models\TripPlanningDraft;
+use App\Services\TripPlanner;
+use App\Services\TripPlanningContext;
+use Illuminate\Validation\Rule;
 use App\Services\DocumentStorage;
 use App\Services\TripDriveSuggestions;
 use App\Services\TripItinerary;
@@ -31,10 +35,14 @@ class TripController extends Controller
         return redirect()->route('trips.show', $trip)->with('status', 'Reise wurde erstellt.');
     }
 
-    public function show(Request $request, Trip $trip, TripItinerary $itinerary, TripDriveSuggestions $suggestions): View
+    public function show(Request $request, Trip $trip, TripItinerary $itinerary, TripDriveSuggestions $suggestions): View|RedirectResponse
     {
         $this->authorize('view', $trip);
 
+        $planning = $request->routeIs('trips.planner.show');
+        if ($planning) {
+            $this->authorize('update', $trip);
+        }
         $trip->load([
             'bookings' => fn ($query) => $query
                 ->orderByRaw('start_date is null')
@@ -53,15 +61,37 @@ class TripController extends Controller
         $flightsOnly = $request->query('plan') === 'fluege';
         $plan = $itinerary->forTrip($trip, $flightsOnly);
         $canEdit = $request->user()->can('update', $trip);
-        $driveSuggestions = $canEdit && ! $flightsOnly ? $suggestions->forTrip($trip) : [];
+        $driveSuggestions = $canEdit && ! $flightsOnly ? $suggestions->forTrip($trip, $plan['days']) : [];
         $dates = $plan['days']->keys();
-        $requestedDay = $request->query('tag');
+        $plannerData = [];
+        if ($planning) {
+            $context = app(TripPlanningContext::class)->forTrip($trip);
+            $selection = $request->validate([
+                'day' => TripPlanner::dayRules($context['trip']),
+                'focus' => ['sometimes', 'string', Rule::in(array_keys(TripPlanner::FOCUS_OPTIONS))],
+                'suggestion' => ['sometimes', 'string', 'regex:/\A[a-f0-9]{16}\z/'],
+            ]);
+            $contextVersion = TripPlanningDraft::fingerprint($context);
+            $saved = TripPlanningDraft::forPlanner($trip, $request->user()->id)->first();
+            $draft = $saved ? [...$saved->content, 'id' => $saved->id, 'stale' => $saved->fingerprint !== $contextVersion] : null;
+            $selectedDay = $selection['day'] ?? null;
+            $selectedFocus = $selection['focus'] ?? null;
+            $transfer = isset($selection['suggestion'])
+                ? collect($driveSuggestions[$selectedDay] ?? [])->firstWhere('key', '===', $selection['suggestion']) : null;
+            if (isset($selection['suggestion']) && ! $transfer) {
+                return redirect()->route('trips.show', [$trip, 'tag' => $selectedDay])->withFragment('tagesplan')
+                    ->with('status', 'Der Transfer hat sich geändert. Prüfe die aktuellen Stopps.');
+            }
+            $plannerData = compact('context', 'contextVersion', 'draft', 'selectedDay', 'selectedFocus', 'transfer')
+                + ['focusOptions' => TripPlanner::FOCUS_OPTIONS];
+        }
+        $requestedDay = $selectedDay ?? $request->query('tag');
         $today = today()->toDateString();
         $openDay = $dates->containsStrict($requestedDay)
             ? $requestedDay
             : ($dates->first(fn ($date) => $date >= $today) ?? $dates->first());
 
-        return view('trips.show', compact('trip', 'plan', 'flightsOnly', 'openDay', 'canEdit', 'driveSuggestions'));
+        return view('trips.show', compact('trip', 'plan', 'flightsOnly', 'openDay', 'canEdit', 'driveSuggestions', 'planning') + $plannerData);
     }
 
     public function edit(Trip $trip): View

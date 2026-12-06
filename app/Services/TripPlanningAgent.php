@@ -19,6 +19,14 @@ class TripPlanningAgent
 
     private const INSTRUCTIONS = <<<'PROMPT'
         Du unterstützt die Reiseplanung auf Deutsch (Schweiz). Ziel sind umsetzbare Ergänzungen zur Reise.
+        Du koordinierst die nativen Fachagenten. Lade den Auftrag mit load_trip. Delegiere jede benötigte
+        Disziplin mit einem konkreten Auftrag an einen eigenen Subagenten und warte auf seine Ergebnisse.
+        Flug prüft Segmente, Umstiege und Ortszeiten. Transport plant Wege, Mietwagen und Transfers.
+        Unterkunft prüft Nächte und Check-in. Aktivitäten plant Besuche und Eintrittsfenster.
+        Verpflegung plant Restaurantbesuche und Mahlzeiten zwischen den Fixpunkten. Bei einem Schwerpunkt
+        beauftrage gezielt den passenden Spezialisten. Gib jedem nur die für seinen Auftrag nötigen Angaben.
+        Nur du rufst load_trip und check_plan auf. Prüfe alle Kandidaten gemeinsam vor der abschliessenden
+        Antwort mit check_plan, auch bei reinen Rückfragen (leere Liste).
         Wünsche, aktive Buchungen und alle eingetragenen Stopps sind verbindlich. Du erhältst auch offene, angefragte
         und undatierte Buchungen. Verwechsle diese nicht mit bestätigten Reservierungen. Ersetze, verschiebe oder
         dupliziere keinen Eintrag. Bei Stopps verweist booking_index auf die Buchung in der Liste bookings
@@ -60,68 +68,59 @@ class TripPlanningAgent
         ]), $brief['stops'] ?? []);
 
         $researchData = $research ? $this->research($data, $userId) : ['sources' => [], 'text' => ''];
-        $input = [['role' => 'user', 'content' => $this->json(['reiseauftrag' => $data, 'recherche' => $researchData])]];
+        $input = ['reiseauftrag' => $data, 'recherche' => $researchData];
         $fields = [
             'category' => ['type' => 'string', 'enum' => self::CATEGORIES],
-            'date' => ! empty($data['planning_day'])
-                ? ['type' => 'string', 'enum' => [$data['planning_day']]]
-                : ['type' => ['string', 'null'], 'description' => 'Lokaler Reisetag YYYY-MM-DD oder null.'],
+            'date' => ['type' => ['string', 'null'], 'description' => 'Lokaler Reisetag YYYY-MM-DD oder null.'],
             'title' => ['type' => 'string'],
             'from_location' => ['type' => ['string', 'null']],
             'to_location' => ['type' => ['string', 'null']],
         ];
         $tool = [
-            'type' => 'function', 'name' => 'check_plan', 'strict' => true,
+            'type' => 'function', 'name' => 'check_plan',
             'description' => 'Prüft Vorschläge gemeinsam gegen die bestehenden Reiseeinträge. Liefere alle Kandidaten in Reihenfolge. Bei reinen Rückfragen genügt eine leere Liste.',
             'parameters' => $this->objectSchema(['suggestions' => $this->suggestionsSchema($fields)]),
         ];
-
-        $first = $this->respond($userId, [
-            'instructions' => self::INSTRUCTIONS, 'input' => $input, 'tools' => [$tool],
-            'tool_choice' => ['type' => 'function', 'name' => 'check_plan'], 'parallel_tool_calls' => false,
-            'include' => ['reasoning.encrypted_content'],
-        ]);
-        $calls = array_values(array_filter($first['output'] ?? [], fn ($item) => ($item['type'] ?? null) === 'function_call'));
-        $call = $calls[0] ?? [];
-        if (count($calls) !== 1 || ($call['name'] ?? null) !== 'check_plan'
-            || ! is_string($call['call_id'] ?? null) || $call['call_id'] === '') {
-            throw new RuntimeException(self::INVALID);
-        }
-        $args = $this->decode($call['arguments'] ?? null);
-        $this->validatePlan($args, $data, final: false);
-        $checks = $checkPlan($args['suggestions']);
-        // Only return the fit decision and measured values for this candidate.
-        $results = [];
-        foreach ($args['suggestions'] as $index => $suggestion) {
-            $check = $checks['checks'][$index] ?? [];
-            if (($check['index'] ?? null) !== $index || ! is_bool($check['fits'] ?? null)) {
-                throw new RuntimeException('Die lokale Planprüfung konnte nicht abgeschlossen werden.');
-            }
-            $result = ['index' => $index, 'fits' => $check['fits']];
-            if (array_key_exists('route', $check)) {
-                $result['route'] = $check['route'] ? Arr::only($check['route'], ['distance_km', 'duration_minutes']) : null;
-            }
-            $results[] = $result;
-        }
 
         $fields['description'] = ['type' => 'string'];
         $fields['source_ids'] = $research
             ? ['type' => 'array', 'items' => ['type' => 'integer', 'enum' => array_column($researchData['sources'], 'id')], 'minItems' => 1, 'maxItems' => 4]
             : ['type' => 'array', 'items' => ['type' => 'integer'], 'maxItems' => 0];
-        $final = $this->respond($userId, [
-            'instructions' => self::INSTRUCTIONS, 'tools' => [$tool], 'tool_choice' => 'none',
-            'input' => [...$input, ...$first['output'], [
-                'type' => 'function_call_output', 'call_id' => $call['call_id'], 'output' => $this->json(['checks' => $results]),
-            ]],
-            'text' => ['format' => [
-                'type' => 'json_schema', 'name' => 'trip_plan', 'strict' => true,
-                'schema' => $this->objectSchema([
-                    'suggestions' => $this->suggestionsSchema($fields),
-                    'questions' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 4],
-                ]),
-            ]],
+        $schema = $this->objectSchema([
+            'suggestions' => $this->suggestionsSchema($fields),
+            'questions' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 4],
         ]);
-        $plan = $this->decode($this->finalText($final));
+        app(AiBudget::class)->consume($userId);
+        $text = app(PlanningSession::class)->run([
+            'model' => config('ai.openai.planner_model'), 'instructions' => self::INSTRUCTIONS,
+            'multi_agent' => ['enabled' => true, 'max_concurrent_subagents' => 5],
+            'tools' => [[
+                'type' => 'function', 'name' => 'load_trip', 'description' => 'Lädt den freigegebenen Auftrag.',
+                'parameters' => ['type' => 'object', 'properties' => (object) [], 'additionalProperties' => false],
+            ], $tool],
+            'text' => ['format' => ['type' => 'json_schema', 'schema' => $schema]],
+        ], $input, function ($args) use ($data, $checkPlan) {
+            if (! is_array($args)) {
+                throw new RuntimeException(self::INVALID);
+            }
+            $this->validatePlan($args, $data, final: false);
+            $checks = $checkPlan($args['suggestions']);
+            // Only return the fit decision and measured values for this candidate.
+            $results = [];
+            foreach ($args['suggestions'] as $index => $suggestion) {
+                $check = $checks['checks'][$index] ?? [];
+                if (($check['index'] ?? null) !== $index || ! is_bool($check['fits'] ?? null)) {
+                    throw new RuntimeException('Die lokale Planprüfung konnte nicht abgeschlossen werden.');
+                }
+                $result = ['index' => $index, 'fits' => $check['fits']];
+                if (array_key_exists('route', $check)) {
+                    $result['route'] = $check['route'] ? Arr::only($check['route'], ['distance_km', 'duration_minutes']) : null;
+                }
+                $results[] = $result;
+            }
+            return ['checks' => $results];
+        });
+        $plan = $this->decode($text);
         $this->validatePlan($plan, $data, final: true);
         foreach ($plan['suggestions'] as &$suggestion) {
             if ($research && ! $suggestion['source_ids']) {

@@ -58,6 +58,32 @@ class TripPlanningConstraints
         return ['suggestions' => $suggestions, 'questions' => array_values(array_unique($questions))];
     }
 
+    /** Latest departure without a buffer between two dated visits at these exact places. */
+    public function transferWindow(array $stops, array $idea, int $minutes): ?array
+    {
+        $visits = collect($stops)->where('kind', 'activity')->where('start_date', $idea['date']);
+        $origin = $visits->filter(fn ($s) => $this->sameTitle((string) $s['start_location'], $idea['from_location']));
+        $target = $visits->filter(fn ($s) => $this->sameTitle((string) $s['start_location'], $idea['to_location']));
+        if ($origin->count() !== 1 || $target->count() !== 1) {
+            return null;
+        }
+        $from = $origin->first();
+        $to = $target->first();
+        if (! $from['end_time'] || ! $to['start_time'] || ! $from['start_timezone'] || ! $to['start_timezone']) {
+            return null;
+        }
+        $zone = new DateTimeZone($from['start_timezone']);
+        $available = new DateTimeImmutable(($from['end_date'] ?? $idea['date']).' '.$from['end_time'], $zone);
+        $arrival = new DateTimeImmutable($idea['date'].' '.$to['start_time'], new DateTimeZone($to['start_timezone']));
+        if ($from['start_time'] && $arrival < new DateTimeImmutable($idea['date'].' '.$from['start_time'], $zone)) {
+            // The dated target is an earlier visit, not a deadline for this direction.
+            return null;
+        }
+        $latest = $arrival->sub(new DateInterval('PT'.$minutes.'M'))->setTimezone($zone);
+
+        return ['fits' => $available <= $latest, 'latest' => $latest->format('H:i'), 'timezone' => $zone->getName()];
+    }
+
     private function facts(array $context): array
     {
         $stops = collect($context['stops'])->groupBy('booking_id');

@@ -8,11 +8,15 @@
             <div class="flex flex-wrap items-center gap-2 text-sm font-medium">
                 <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}" class="rounded-md bg-slate-950 px-3 py-2 text-white hover:bg-slate-800">Autofahrt planen</a>
                 <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Aktivität planen</a>
-                <a href="{{ route('trips.planner.show', $trip) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">KI-Reiseplaner</a>
+                <a href="{{ route('trips.planner.show', $trip) }}#planung" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Reise planen</a>
                 <a href="{{ route('trips.stops.create', $trip) }}" class="px-2 py-2 text-slate-700 hover:underline">Stopp hinzufügen</a>
             </div>
         @endif
     </header>
+
+    @if ($planning && (! $selectedDay || ! $plan['days']->has($selectedDay)))
+        @include('planner.panel')
+    @endif
 
     @if ($plan['hasFlights'] || $flightsOnly)
         <nav aria-label="Tagesplan filtern" class="flex gap-1 px-4 pb-4 text-sm sm:px-6">
@@ -53,6 +57,9 @@
                                     <p class="text-sm font-semibold text-slate-950">{{ $suggestion['fromLabel'] }} → {{ $suggestion['toLabel'] }}</p>
                                     <p class="text-xs text-slate-600">{{ $suggestion['reason'] }}</p>
                                 </div>
+                                @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
+                                    <a class="text-sm font-medium underline" href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => 'drive', 'suggestion' => $suggestion['key']]) }}#planung">Transfer vorschlagen</a>
+                                @endif
                                 <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date, 'suggestion' => $suggestion['key']]) }}"
                                    class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
                                    aria-label="Fahrt von {{ $suggestion['fromLabel'] }} nach {{ $suggestion['toLabel'] }} planen">Fahrt planen</a>
@@ -60,6 +67,9 @@
                         @endforeach
                     </ul>
                 </div>
+            @endif
+            @if ($planning && $selectedDay === $date)
+                @include('planner.panel')
             @endif
             <ol class="divide-y divide-slate-100 px-4 pb-2 sm:px-6">
                 @foreach ($events as $event)
@@ -128,7 +138,9 @@
             @if ($canEdit && ! $flightsOnly)
                 <div class="flex flex-wrap gap-x-4 px-4 pb-3 text-xs font-medium text-slate-700 sm:px-6">
                     @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
-                        <a href="{{ route('trips.planner.show', [$trip, 'day' => $date]) }}" class="py-1 hover:underline">Tag mit KI planen</a>
+                        @foreach (['overview' => 'Tag planen', 'drive' => 'Fahrt ergänzen', 'meal' => 'Restaurant finden'] as $focus => $label)
+                            <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => $focus]) }}#planung" class="py-1 hover:underline">{{ $label }}</a>
+                        @endforeach
                     @endif
                     <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}" class="py-1 hover:underline">Autofahrt an diesem Tag planen</a>
                     <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}" class="py-1 hover:underline">Aktivität an diesem Tag planen</a>

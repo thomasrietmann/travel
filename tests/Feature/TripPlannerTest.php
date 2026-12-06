@@ -15,6 +15,8 @@ use Tests\TestCase;
 
 class TripPlannerTest extends TestCase
 {
+    use \Tests\Support\FakesPlanningSession;
+
     private const DAY = '2027-05-08';
 
     private const MEAL = [
@@ -53,18 +55,12 @@ class TripPlannerTest extends TestCase
         $source = ['title' => 'Ausflugsführer am See', 'url' => 'https://example.org/ausflug'];
         $candidates = [self::MEAL, self::DRIVE, [...self::MEAL, 'title' => 'Zweites Hotel buchen', 'category' => 'hotel']];
         $ideas = array_map(fn ($candidate) => [...$candidate, 'description' => 'Hinweis zu '.$candidate['title'], 'source_ids' => [1]], $candidates);
-        Http::fake(['https://api.openai.com/v1/responses' => Http::sequence()
-            ->push(['status' => 'completed', 'output' => [
+        $this->sessionFake($candidates, json_encode(['suggestions' => $ideas, 'questions' => []]), [
+            'https://api.openai.com/v1/responses' => Http::response(['status' => 'completed', 'output' => [
                 ['type' => 'web_search_call', 'status' => 'completed', 'action' => ['sources' => [$source]]],
                 ['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'Der Park und das Restaurant liegen am See.']]],
-            ]])
-            ->push(['status' => 'completed', 'output' => [[
-                'type' => 'function_call', 'name' => 'check_plan', 'call_id' => 'call-plan',
-                'arguments' => json_encode(['suggestions' => $candidates], JSON_THROW_ON_ERROR),
-            ]]])
-            ->push(['status' => 'completed', 'output' => [['type' => 'message', 'content' => [[
-                'type' => 'output_text', 'text' => json_encode(['suggestions' => $ideas, 'questions' => []], JSON_THROW_ON_ERROR),
-            ]]]]])]);
+            ]]),
+        ]);
 
         $this->actingAs($trip->user)->get(route('trips.show', $trip))->assertOk()->assertSee(route('trips.planner.show', $trip));
         $this->get(route('trips.planner.show', $trip))->assertOk()->assertSeeText('Hotel am See')->assertSeeText('Europe/Zurich');
@@ -72,17 +68,17 @@ class TripPlannerTest extends TestCase
         $this->generate($trip, [
             'destination' => 'Luzern', 'focus' => 'overview', 'wishes' => 'Pause am See', 'research' => 1,
         ])->assertRedirect(route('trips.planner.show', $trip).'#vorschlaege');
-        [$search, $plan, $final] = Http::recorded()->pluck(0);
+        $search = Http::recorded()->first()[0];
         $this->assertSame(['destination' => 'Luzern', 'focus' => 'Gesamte Reise'], json_decode($search['input'], true));
-        $sent = json_decode($plan['input'][0]['content'], true)['reiseauftrag'];
+        $sent = $this->toolResults()[0]['reiseauftrag'];
         $this->assertSame(['Familienferien', 'Pause am See'], [$sent['type'], $sent['wishes']]);
         $this->assertSame(['Hotel am See'], array_column($sent['bookings'], 'title'));
         $this->assertSame(['10:30', 'Europe/Zurich', 'Eingang West'], [
             $sent['stops'][0]['start_time'], $sent['stops'][0]['start_timezone'], $sent['stops'][0]['start_location'],
         ]);
-        $checks = json_decode(collect($final['input'])->last()['output'], true)['checks'];
+        $checks = $this->toolResults()[1]['checks'];
         $this->assertSame([true, true, false], array_column($checks, 'fits'));
-        foreach ([$search, $plan, $final] as $request) {
+        foreach (Http::recorded()->pluck(0) as $request) {
             foreach (['PRIVATE-', '9876.54', 'CANCELLED-TITLE'] as $private) {
                 $this->assertStringNotContainsString($private, $request->body());
             }
@@ -106,7 +102,7 @@ class TripPlannerTest extends TestCase
         $this->assertSame($original, $booking->fresh()->getRawOriginal());
         $this->assertSame(3, $trip->stops()->count());
         $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Verpflegung')->assertSeeText($ideas[1]['description'])->assertSee($source['url']);
-        Http::assertSentCount(3);
+        $this->assertSame('DELETE', Http::recorded()->last()[0]->method());
     }
 
     public function test_drafts_are_private_to_the_editing_user_and_scoped_to_the_trip(): void
@@ -308,6 +304,42 @@ class TripPlannerTest extends TestCase
         $this->assertSame('12.35', $drive->distance_km);
         $this->assertSame(22, $drive->duration_minutes);
         Http::assertSentCount(3);
+    }
+
+    public function test_transfer_between_two_visits_is_prefilled_and_checked_against_the_available_time(): void
+    {
+        config(['ai.routing_key' => 'test-routing']);
+        $trip = $this->trip();
+        foreach ([['Museum', 'Hotel am See', '09:00', '10:00'], ['Park', 'Eingang West', '10:45', '13:00']] as [$title, $place, $start, $end]) {
+            $trip->stops()->create(['kind' => 'activity', 'title' => $title, 'start_location' => $place,
+                'start_date' => self::DAY, 'end_date' => self::DAY, 'start_time' => $start, 'end_time' => $end,
+                'start_timezone' => 'Europe/Zurich']);
+        }
+        $this->actingAs($trip->user);
+        $page = $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Restaurant finden');
+        $transfer = $page->viewData('driveSuggestions')[self::DAY][0];
+        $url = route('trips.planner.show', [$trip, 'day' => self::DAY, 'focus' => 'drive', 'suggestion' => $transfer['key']]);
+        $page->assertSee($url);
+        $this->get($url)->assertOk()->assertViewIs('trips.show')->assertViewHas('openDay', self::DAY)
+            ->assertSeeText('Plane die Fahrt von Hotel am See nach Eingang West.');
+        Http::assertNothingSent();
+        $geo = fn ($point) => ['features' => [['geometry' => ['coordinates' => $point], 'properties' => ['label' => 'Ort', 'confidence' => 1]]]];
+        Http::fake([
+            'https://api.heigit.org/pelias/*' => Http::sequence()->push($geo([8, 47]))->push($geo([8.1, 47]))
+                ->push($geo([8, 47]))->push($geo([8.1, 47])),
+            'https://api.heigit.org/openrouteservice/*' => Http::sequence()
+                ->push(['routes' => [['summary' => ['distance' => 10000, 'duration' => 1200]]]])
+                ->push(['routes' => [['summary' => ['distance' => 10000, 'duration' => 3000]]]]),
+        ]);
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->twice()->andReturn($this->plan(self::DRIVE));
+        $settings = ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1];
+        $this->generate($trip, $settings)->assertSessionHasNoErrors();
+        $url = route('trips.planner.show', [$trip, 'day' => self::DAY]);
+        $this->get($url)->assertOk()
+            ->assertSeeText('Späteste Abfahrt ohne Puffer · 10:25 (Europe/Zurich)');
+        $this->generate($trip, $settings)->assertSessionHasNoErrors();
+        $this->get($url)->assertOk()->assertSeeText('Fahrt von ca. 50 Min.')->assertDontSeeText('Fahrt im Tagesplan erstellen');
+        $this->assertSame(2, $trip->stops()->count());
     }
 
     public function test_outside_days_are_rejected_and_ambiguous_routes_have_no_invented_values(): void

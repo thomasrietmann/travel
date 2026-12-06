@@ -329,3 +329,18 @@ document.querySelectorAll('[data-flight-import-form]').forEach((form) => {
         form.setAttribute('aria-busy', 'true');
     });
 });
+
+document.querySelectorAll('[data-planning-form]').forEach((form) => {
+    const submit = form.querySelector('button[type="submit"]');
+    const label = submit.textContent;
+    form.addEventListener('submit', () => {
+        submit.disabled = true;
+        submit.textContent = 'Vorschläge werden erstellt …';
+    });
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted && submit.textContent !== label) {
+            submit.disabled = false;
+            submit.textContent = label;
+        }
+    });
+});

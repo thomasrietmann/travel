@@ -21,6 +21,15 @@ class TripPlanner
         private TripPlanningConstraints $constraints,
     ) {}
 
+    public static function dayRules(array $trip): array
+    {
+        return array_filter([
+            'bail', 'nullable', 'date_format:Y-m-d',
+            $trip['start_date'] ? 'after_or_equal:'.$trip['start_date'] : null,
+            $trip['end_date'] ? 'before_or_equal:'.$trip['end_date'] : null,
+        ]);
+    }
+
     public function generate(Trip $trip, User $user, array $settings, TripPlanningAgent $agent, string $contextVersion): bool
     {
         // Release the snapshot locks before waiting for any external response.
@@ -36,7 +45,8 @@ class TripPlanner
         $day = $settings['day'] ?? null;
         $routing = ! empty($settings['routing']) ? new DriveRouting : null;
         $brief = $this->brief($context, $settings);
-        $result = $agent->generate($brief, $settings['research'], $user->id, function (array $ideas) use ($context, $day, $routing) {
+        $transferConflicts = [];
+        $result = $agent->generate($brief, $settings['research'], $user->id, function (array $ideas) use ($context, $day, $routing, &$transferConflicts) {
             foreach ($ideas as $index => $idea) {
                 $ideas[$index]['candidate_index'] = $index;
             }
@@ -48,7 +58,11 @@ class TripPlanner
                 $fits = in_array($index, $accepted, true) && (! $day || $idea['date'] === $day);
                 $check = ['index' => $index, 'fits' => $fits];
                 if ($fits && $routing && $idea['category'] === 'drive') {
-                    $check['route'] = $routing->measure($idea['from_location'], $idea['to_location']);
+                    $check['route'] = $this->measureDrive($routing, $context, $idea);
+                    if (($check['route']['window']['fits'] ?? true) === false) {
+                        $check['fits'] = false;
+                        $transferConflicts[] = $this->transferConflict($idea, $check['route']);
+                    }
                 }
                 $checks[] = $check;
             }
@@ -59,12 +73,18 @@ class TripPlanner
             $result['suggestions'] = array_values(array_filter($result['suggestions'], fn ($idea) => $idea['date'] === $day));
         }
         $reviewed = $this->constraints->review($context, $result, $day);
-        foreach ($reviewed['suggestions'] as &$idea) {
+        foreach ($reviewed['suggestions'] as $index => &$idea) {
             if ($routing && $idea['category'] === 'drive') {
-                $idea['route'] = $routing->measure($idea['from_location'], $idea['to_location']);
+                $idea['route'] = $this->measureDrive($routing, $context, $idea);
+                if (($idea['route']['window']['fits'] ?? true) === false) {
+                    $transferConflicts[] = $this->transferConflict($idea, $idea['route']);
+                    unset($reviewed['suggestions'][$index]);
+                }
             }
         }
         unset($idea);
+        $reviewed['suggestions'] = array_values($reviewed['suggestions']);
+        $reviewed['questions'] = array_values(array_unique([...$reviewed['questions'], ...$transferConflicts]));
 
         DB::transaction(function () use ($trip, $user, $context, $settings, $reviewed) {
             $trip = Trip::query()->lockForUpdate()->findOrFail($trip->id);
@@ -78,6 +98,21 @@ class TripPlanner
         });
 
         return true;
+    }
+
+    private function measureDrive(DriveRouting $routing, array $context, array $idea): ?array
+    {
+        $route = $routing->measure($idea['from_location'], $idea['to_location']);
+        if ($route) {
+            $route['window'] = $this->constraints->transferWindow($context['stops'], $idea, $route['duration_minutes']);
+        }
+
+        return $route;
+    }
+
+    private function transferConflict(array $idea, array $route): string
+    {
+        return "Zwischen «{$idea['from_location']}» und «{$idea['to_location']}» reichen die eingetragenen Zeiten für die Fahrt von ca. {$route['duration_minutes']} Min. nicht aus. Welche Vorgabe möchtest du anpassen?";
     }
 
     /** Only fields disclosed in the form may cross the provider boundary. */
