@@ -6,9 +6,11 @@
     $replying = $showDraft && ! $draft['stale'];
     $focus = $showDraft ? $draft['focus'] : $oldText('focus', $selectedFocus ?? 'overview');
     if (! isset($focusOptions[$focus])) $focus = 'overview';
+    $driveDraft = $showDraft && $focus === 'drive';
+    $driveComplete = $driveDraft && $draft['suggestions'] && ! array_diff(array_keys($draft['suggestions']), $draft['accepted'] ?? []);
     $headings = [
         'overview' => $selectedDay ? 'Tag planen' : 'Reise planen', 'flight' => 'Flug planen',
-        'drive' => 'Fahrt ergänzen', 'hotel' => 'Unterkunft finden', 'activity' => 'Aktivität planen', 'meal' => 'Restaurant finden',
+        'drive' => 'Fahrt planen', 'hotel' => 'Unterkunft finden', 'activity' => 'Aktivität planen', 'meal' => 'Restaurant finden',
     ];
     $destination = $context['trip']['destination'];
     if ($showDraft && ($draft['trip_destination'] ?? null) === $destination) {
@@ -70,7 +72,9 @@
             @if ($draft['suggestions'])
                 <div>
                     <h4 class="text-sm font-semibold text-slate-700">{{ count($draft['suggestions']) === 1 ? 'Vorschlag' : 'Vorschläge' }}</h4>
-                    <p class="planner-hint">Beim Übernehmen entsteht ein ungebuchter Eintrag im Tagesplan.</p>
+                    @unless ($driveComplete)
+                        <p class="planner-hint">Beim Übernehmen entsteht ein ungebuchter Eintrag im Tagesplan.</p>
+                    @endunless
                 </div>
                 @include('planner.ideas')
             @elseif (! $draft['questions'])
@@ -84,6 +88,15 @@
             @endif
         @endif
 
-        @include('planner.form')
+        @if ($driveDraft && ! $draft['stale'] && $draft['suggestions'] && ! $draft['questions'])
+            @unless ($driveComplete)
+                <details class="planner-settings" @if ($errors->any() || old('reply_to')) open @endif>
+                    <summary>Änderungswunsch eingeben</summary>
+                    @include('planner.form')
+                </details>
+            @endunless
+        @else
+            @include('planner.form')
+        @endif
     </div>
 </section>

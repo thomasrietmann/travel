@@ -53,7 +53,9 @@ An LEG orientiert: kleine Controller, FormRequests, Policies, fachliche Dienste,
 
 ## Reise- und Tagesplanung
 
-Unter **Reise → Tagesplan → Reise planen** können Eigentümer und Bearbeitende einen persönlichen Entwurf für die Reise erstellen. Für einen einzelnen Tag öffnest du den Tag und wählst unter seinen Einträgen **Tag planen**, **Fahrt ergänzen** oder **Restaurant finden**. Andere Themen wie Flüge, Unterkunft oder Aktivitäten lassen sich im selben Bereich auswählen.
+Unter **Reise → Tagesplan → Reise planen** können Eigentümer und Bearbeitende einen persönlichen Entwurf für die Reise erstellen. Für einen einzelnen Tag öffnest du den Tag und wählst **Tag planen** oder **Restaurant finden**. Im Planer kannst du auch einen Vorschlag für einen Flug, eine Fahrt, eine Unterkunft oder eine Aktivität anfordern.
+
+Einen vorgeschlagenen Transfer fügst du mit **Fahrt hinzufügen** direkt dem Tag hinzu. Über **Anpassen** kannst du vorher Orte oder Abfahrt ändern. Für eine eigene Fahrt wählst du am gewünschten Tag **Fahrt hinzufügen** bzw. **Eigene Fahrt hinzufügen**, gibst Start und Ziel ein und wählst **Fahrt speichern**. Fehlen einer gespeicherten Fahrt Kilometer oder Fahrzeit, kannst du den fehlenden Wert direkt beim Eintrag berechnen lassen.
 
 Bei **Restaurant finden** gibst du einen Suchort an oder setzt mit **Beim Hotel** den Ort einer Unterkunft an diesem Tag ein. **Restaurants im Web suchen** startet die Recherche für diesen Ort und das Thema. **Mit Reisedaten planen** startet die Planung ohne neue Websuche. Quellen stehen bei den jeweiligen Vorschlägen.
 
@@ -61,7 +63,7 @@ Rückfragen beantwortest du direkt beim Entwurf. Dort kannst du auch einen Vorsc
 
 Der Agent prüft erste Ideen mit dem lokalen Werkzeug `check_plan`. TripControl gleicht auch den fertigen Entwurf mit den Fixpunkten ab. Erst deine Einzelbestätigung fügt einen datierten Vorschlag als bearbeitbaren, ungebuchten Eintrag hinzu. Wenn jemand zwischenzeitlich einen Fixpunkt bearbeitet, fordert TripControl einen neuen Entwurf an.
 
-Mit **Fahrt im Tagesplan erstellen** übernimmst du Start, Ziel und vorhandene Fahrdaten. Für berechnete Fahrzeiten und Strassenkilometer hinterlegt der Betreiber zusätzlich `OPENROUTESERVICE_API_KEY` in der bestehenden `.env` und führt auf Metanet `/opt/php83/bin/php artisan config:clear` aus. Bei ausgewählter Fahrdatenberechnung löst openrouteservice die Start- und Zielorte auf und berechnet die Autoroute. Die Vorschau zeigt die gefundenen Orte und die geschätzte Fahrzeit ohne Live-Verkehr. Bei mehrdeutigen Adressen oder nicht erreichbarem Dienst bleiben die Fahrdaten offen. [openrouteservice](https://openrouteservice.org/)
+Bei einem Fahrvorschlag mit berechneter Route übernimmst du Start, Ziel und Fahrdaten mit **Fahrt übernehmen**. Fehlen die Werte, kannst du die Adressen präzisieren oder **Fahrt ohne Distanz und Fahrzeit übernehmen** wählen. Für die Berechnung hinterlegt der Betreiber `OPENROUTESERVICE_API_KEY` in der bestehenden `.env` und führt auf Metanet `/opt/php83/bin/php artisan config:clear` aus. Der Dienst erhält Start und Ziel und liefert Strassenkilometer und geschätzte Fahrzeit ohne Live-Verkehr. [openrouteservice](https://openrouteservice.org/)
 
 Der Planer nutzt den vorhandenen `OPENAI_API_KEY`. Das Modell ist mit `OPENAI_PLANNER_MODEL` konfigurierbar und auf `gpt-6.2-sol` voreingestellt. Der API-Schlüssel braucht `api.agents.read`, `api.agents.write` und `api.responses.write`. Der Koordinator beauftragt die für den Auftrag passenden Fachagenten innerhalb einer OpenAI-Sitzung. Sitzung und optionale öffentliche Recherche zählen jeweils einmal für `AI_DAILY_LIMIT`. Die Recherche verwendet separat die Responses API mit `store: false`. [Agents API](https://developers.openai.com/api/docs/guides/agents-api/quickstart) · [Fachagenten](https://developers.openai.com/api/docs/guides/agents-api/multi-agent)
 

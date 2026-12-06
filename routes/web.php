@@ -10,8 +10,10 @@ use App\Http\Controllers\CountdownController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DocumentOverviewController;
+use App\Http\Controllers\DriveSuggestionController;
 use App\Http\Controllers\EmailVerificationController;
 use App\Http\Controllers\ItineraryStopController;
+use App\Http\Controllers\MeasureDriveController;
 use App\Http\Controllers\OpenTasksController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\TaskController;
@@ -64,6 +66,9 @@ Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
     Route::post('/trips/{trip}/planner', [TripPlannerController::class, 'generate'])->middleware('throttle:ai-import')->name('trips.planner.generate');
     Route::post('/trips/{trip}/planner/suggestions/{index}', [TripPlannerController::class, 'apply'])->whereNumber('index')->name('trips.planner.apply');
     Route::resource('trips.stops', ItineraryStopController::class)->scoped()->except(['index', 'show']);
+    Route::post('/trips/{trip}/drive-suggestions/{day}/{key}', DriveSuggestionController::class)
+        ->where(['day' => '[0-9]{4}-[0-9]{2}-[0-9]{2}', 'key' => '[a-f0-9]{16}'])->name('trips.drive-suggestions.store');
+    Route::post('/trips/{trip}/stops/{stop}/measure', MeasureDriveController::class)->scopeBindings()->name('trips.stops.measure');
     Route::post('/trips/{trip}/shares', [TripShareController::class, 'store'])->name('trips.shares.store');
     Route::patch('/trips/{trip}/shares/{user}', [TripShareController::class, 'update'])->name('trips.shares.update');
     Route::delete('/trips/{trip}/shares/{user}', [TripShareController::class, 'destroy'])->name('trips.shares.destroy');

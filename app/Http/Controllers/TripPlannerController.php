@@ -94,8 +94,13 @@ class TripPlannerController extends Controller
             'to_location' => ['required_with:measure_drive', 'nullable', 'string', 'max:255'],
             'day' => TripPlanner::dayRules($trip->planningDates()),
         ]);
-        $message = $planner->apply($trip, $request->user(), $request->integer('draft_id'), $index, $input);
+        $redirect = redirect()->route('trips.planner.show', [$trip, 'day' => $input['day'] ?? null])->withFragment('vorschlaege');
+        try {
+            $message = $planner->apply($trip, $request->user(), $request->integer('draft_id'), $index, $input);
+        } catch (ValidationException $error) {
+            return $redirect->withErrors($error->errors())->withInput([...$input, 'idea_index' => $index]);
+        }
 
-        return redirect()->route('trips.planner.show', [$trip, 'day' => $input['day'] ?? null])->withFragment('vorschlaege')->with('status', $message);
+        return $redirect->with('status', $message);
     }
 }

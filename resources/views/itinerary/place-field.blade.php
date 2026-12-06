@@ -9,7 +9,7 @@
     </div>
     <div class="relative">
         <input id="{{ $field }}" name="{{ $field }}" @required($required) maxlength="255" list="trip-places"
-               placeholder="{{ $places ? 'Reiseort suchen oder Adresse eingeben' : 'Ort oder Adresse eingeben' }}"
+               placeholder="{{ $stop->kind === 'drive' ? 'Adresse mit Ort oder Koordinaten' : ($places ? 'Reiseort suchen oder Adresse eingeben' : 'Ort oder Adresse eingeben') }}"
                value="{{ old($field, $stop->{$field}) }}" class="{{ $inputClass }}"
                @error($field) aria-invalid="true" aria-describedby="{{ $field }}-error" @enderror>
         @if ($places)

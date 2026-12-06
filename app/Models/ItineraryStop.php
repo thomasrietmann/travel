@@ -39,4 +39,16 @@ class ItineraryStop extends Model
     {
         return $this->belongsTo(Booking::class);
     }
+
+    public function driveRouteVersion(): string
+    {
+        return hash('sha256', json_encode([$this->start_location, $this->end_location], JSON_THROW_ON_ERROR));
+    }
+
+    public function dayPlanUrl(): string
+    {
+        $anchor = $this->exists && $this->kind === 'drive' ? 'fahrt-'.$this->id : 'tagesplan';
+
+        return route('trips.show', [$this->trip_id, 'tag' => $this->start_date->toDateString()]).'#'.$anchor;
+    }
 }

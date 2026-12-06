@@ -179,38 +179,43 @@ class TripPlanner
     {
         $measured = null;
         if (! empty($input['measure_drive'])) {
-            $draft = TripPlanningDraft::forPlanner($trip, $user->id)->findOrFail($draftId);
-            $idea = $draft->content['suggestions'][$index] ?? null;
-            abort_unless(($idea['category'] ?? null) === 'drive', 422);
-            if (! in_array($index, $draft->content['accepted'], true)) {
-                $routing = new DriveRouting;
-                $measured = $routing->measure($input['from_location'], $input['to_location']);
-                if (! $measured) {
-                    return $routing->failure;
+            // Snapshot and release the locks before geocoding the addresses.
+            $snapshot = DB::transaction(fn () => $this->currentSuggestion($trip, $user, $draftId, $index), attempts: 3);
+            if (is_string($snapshot)) {
+                return $snapshot;
+            }
+            [$context, , $idea] = $snapshot;
+            abort_unless($idea['category'] === 'drive', 422);
+            $corrected = [...$idea, 'from_location' => $input['from_location'], 'to_location' => $input['to_location']];
+            if ($corrected['date'] === null || $this->reviewIdea($context, $corrected) === null) {
+                throw ValidationException::withMessages(['measure_drive' => 'Die Fahrt passt mit diesen Angaben nicht zu den aktuellen Fixpunkten.']);
+            }
+            if ($idea['from_location'] === $corrected['from_location'] && $idea['to_location'] === $corrected['to_location']) {
+                $measured = $idea['route'] ?? null;
+            }
+            if ($measured === null) {
+                $routing = app(DriveRouting::class);
+                $measured = $routing->measure($corrected['from_location'], $corrected['to_location']);
+                if ($measured === null) {
+                    throw ValidationException::withMessages(['measure_drive' => $routing->failure ?: 'Die Route konnte nicht berechnet werden.']);
                 }
             }
         }
 
         return DB::transaction(function () use ($trip, $user, $draftId, $index, $input, $measured) {
-            $context = $this->context->forTrip($trip, lock: true);
-            Gate::forUser($user)->authorize('update', $trip->fresh());
-            $draft = TripPlanningDraft::forPlanner($trip, $user->id)->lockForUpdate()->findOrFail($draftId);
+            $snapshot = $this->currentSuggestion($trip, $user, $draftId, $index);
+            if (is_string($snapshot)) {
+                return $snapshot;
+            }
+            [$context, $draft, $idea] = $snapshot;
             $content = $draft->content;
-            $idea = $content['suggestions'][$index] ?? null;
-            abort_unless($idea, 404);
-            if (in_array($index, $content['accepted'], true)) {
-                return 'Dieser Vorschlag wurde bereits übernommen.';
-            }
-            if ($draft->fingerprint !== TripPlanningDraft::fingerprint($context)) {
-                return 'Die Reisedaten haben sich geändert. Erstelle neue Vorschläge für den aktuellen Tagesplan.';
-            }
             if ($measured) {
                 $idea['from_location'] = $input['from_location'];
                 $idea['to_location'] = $input['to_location'];
                 $idea['route'] = $measured;
                 $idea['route']['window'] = $this->constraints->transferWindow($context['stops'], $idea, $measured['duration_minutes']);
                 if (($idea['route']['window']['fits'] ?? true) === false) {
-                    return $this->transferConflict($idea, $measured);
+                    throw ValidationException::withMessages(['measure_drive' => $this->transferConflict($idea, $measured)]);
                 }
             }
             if ($idea['date'] === null || $this->reviewIdea($context, $idea) === null) {
@@ -232,7 +237,7 @@ class TripPlanner
             $stop->planning_category = $idea['category'];
             $sources = $idea['sources'];
             if ($kind === 'drive' && isset($idea['route'])) {
-                $sources[] = ['title' => 'Fahrdaten © openrouteservice.org by HeiGIT · © OpenStreetMap contributors', 'url' => 'https://openrouteservice.org/'];
+                $sources[] = DriveRouting::SOURCE;
             }
             $stop->planning_sources = $sources;
             $stop->save();
@@ -259,6 +264,24 @@ class TripPlanner
 
             return '«'.$idea['title'].'» wurde zum Tagesplan hinzugefügt.';
         }, attempts: 3);
+    }
+
+    /** Read a consistent suggestion in the caller's transaction, or explain why it cannot be applied. */
+    private function currentSuggestion(Trip $trip, User $user, int $draftId, int $index): array|string
+    {
+        $context = $this->context->forTrip($trip, lock: true);
+        Gate::forUser($user)->authorize('update', $trip->fresh());
+        $draft = TripPlanningDraft::forPlanner($trip, $user->id)->lockForUpdate()->findOrFail($draftId);
+        $idea = $draft->content['suggestions'][$index] ?? null;
+        abort_unless($idea, 404);
+        if (in_array($index, $draft->content['accepted'], true)) {
+            return 'Dieser Vorschlag wurde bereits übernommen.';
+        }
+        if ($draft->fingerprint !== TripPlanningDraft::fingerprint($context)) {
+            return 'Die Reisedaten haben sich geändert. Erstelle neue Vorschläge für den aktuellen Tagesplan.';
+        }
+
+        return [$context, $draft, $idea];
     }
 
     private function reviewIdea(array $context, array $idea): ?array

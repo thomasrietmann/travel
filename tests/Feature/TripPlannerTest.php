@@ -296,7 +296,7 @@ class TripPlannerTest extends TestCase
         $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
         $draft = TripPlanningDraft::sole();
         $this->assertCount(1, $draft->content['suggestions']);
-        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSee('value="06:00"', false)->assertSeeText('22 Min.')->assertSeeText('Fahrt im Tagesplan erstellen');
+        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSee('value="06:00"', false)->assertSeeText('22 Min.')->assertSeeText('Fahrt übernehmen');
         $this->assertDatabaseEmpty('itinerary_stops');
         foreach ([1, 2] as $attempt) {
             $this->post(route('trips.planner.apply', [$trip, 0]), ['draft_id' => $draft->id])->assertRedirect();
@@ -306,6 +306,9 @@ class TripPlannerTest extends TestCase
         $this->assertSame('06:00', substr($drive->start_time, 0, 5));
         $this->assertSame('12.35', $drive->distance_km);
         $this->assertSame(22, $drive->duration_minutes);
+        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSeeText('Im Tagesplan übernommen')
+            ->assertSee(route('trips.stops.edit', [$trip, $drive]))->assertDontSee(route('trips.planner.apply', [$trip, 0]))
+            ->assertDontSee('name="reply_to"', false);
         Http::assertSentCount(3);
     }
 
@@ -322,7 +325,9 @@ class TripPlannerTest extends TestCase
         $page = $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Restaurant finden');
         $transfer = $page->viewData('driveSuggestions')[self::DAY][0];
         $url = route('trips.planner.show', [$trip, 'day' => self::DAY, 'focus' => 'drive', 'suggestion' => $transfer['key']]);
-        $page->assertSee($url);
+        $editTransfer = route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => self::DAY, 'suggestion' => $transfer['key']]);
+        $page->assertSee($editTransfer);
+        $this->get($editTransfer)->assertOk()->assertSee($url);
         $this->get($url)->assertOk()->assertViewIs('trips.show')->assertViewHas('openDay', self::DAY)
             ->assertSeeText('Plane die Fahrt von Hotel am See nach Eingang West.');
         Http::assertNothingSent();
@@ -341,7 +346,7 @@ class TripPlannerTest extends TestCase
         $this->get($url)->assertOk()
             ->assertSeeText('Späteste Abfahrt ohne Puffer · 10:25 (Europe/Zurich)');
         $this->generate($trip, $settings)->assertSessionHasNoErrors();
-        $this->get($url)->assertOk()->assertSeeText('Fahrt von ca. 50 Min.')->assertDontSeeText('Fahrt im Tagesplan erstellen');
+        $this->get($url)->assertOk()->assertSeeText('Fahrt von ca. 50 Min.')->assertDontSeeText('Fahrt übernehmen');
         $this->assertSame(2, $trip->stops()->count());
     }
 
@@ -379,10 +384,31 @@ class TripPlannerTest extends TestCase
         $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
         $draft = TripPlanningDraft::sole();
         $this->assertNull($draft->content['suggestions'][0]['route']);
+        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSeeTextInOrder([
+            'Distanz und Fahrzeit sind offen.', 'Fahrt ohne Distanz und Fahrzeit übernehmen', 'Route mit genauer Adresse berechnen',
+        ]);
         $this->post(route('trips.planner.apply', [$trip, 0]), ['draft_id' => $draft->id])->assertRedirect();
         $this->assertNull($trip->stops()->sole()->distance_km);
         $this->assertNull($trip->stops()->sole()->duration_minutes);
         Http::assertSentCount(1);
+    }
+
+    public function test_drive_routing_choice_is_visible_and_continuing_an_unmeasured_drive_keeps_that_choice(): void
+    {
+        config(['ai.routing_key' => 'test-key']);
+        $trip = $this->trip();
+        $url = route('trips.planner.show', [$trip, 'day' => self::DAY, 'focus' => 'drive']);
+        $this->actingAs($trip->user)->get($url)->assertOk()
+            ->assertSee('name="routing" value="1" checked', false)->assertSeeText('Fahrt vorschlagen')
+            ->assertDontSeeText('Ohne Fahrdaten planen');
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturn($this->plan(self::DRIVE));
+        $this->generate($trip, ['focus' => 'drive', 'day' => self::DAY, 'routing' => 0])->assertRedirect();
+        $this->get($url)->assertOk()->assertDontSee('name="routing" value="1" checked', false)
+            ->assertSeeText('Fahrt ohne Distanz und Fahrzeit übernehmen');
+        $trip->update(['destination' => 'Basel']);
+        $this->get($url)->assertOk()->assertSeeText('Die Reisedaten haben sich geändert.')
+            ->assertDontSee(route('trips.planner.apply', [$trip, 0]));
+        Http::assertNothingSent();
     }
 
     public function test_switching_topics_keeps_unsent_input_and_does_not_start_a_planning_run(): void

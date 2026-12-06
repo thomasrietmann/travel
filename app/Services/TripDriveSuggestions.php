@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Trip;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 class TripDriveSuggestions
@@ -64,9 +65,20 @@ class TripDriveSuggestions
                 }
                 $from = $first->start_location;
                 $to = $next->start_location;
+                $availableMinutes = null;
+                if (filled($first->start_timezone) === filled($next->start_timezone)) {
+                    $departure = Carbon::parse($date.' '.$first->end_time, $first->start_timezone ?? 'UTC');
+                    $arrival = Carbon::parse($date.' '.$next->start_time, $next->start_timezone ?? 'UTC');
+                    $availableMinutes = (int) $departure->diffInMinutes($arrival, false);
+                    if ($availableMinutes <= 0) {
+                        continue;
+                    }
+                }
                 $suggestions[$date][] = [
                     'key' => $this->key($from, $to), 'from' => $from, 'to' => $to,
                     'fromLabel' => $from, 'toLabel' => $to, 'timezone' => $first->start_timezone,
+                    'start_time' => substr($first->end_time, 0, 5),
+                    'available_minutes' => $availableMinutes,
                     'reason' => 'Zwischen «'.$first->title.'» und «'.$next->title.'»',
                 ];
             }
@@ -74,6 +86,9 @@ class TripDriveSuggestions
 
         $planned = [];
         foreach ($trip->stops->where('kind', 'drive') as $drive) {
+            if (blank($drive->start_location) || blank($drive->end_location)) {
+                continue;
+            }
             $planned[$drive->start_date->toDateString()][$this->key($drive->start_location, $drive->end_location)] = true;
         }
         $result = [];

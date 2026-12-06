@@ -49,9 +49,12 @@ class ItineraryStopController extends Controller
                 'start_location' => $outbound->end_location,
                 'end_location' => $outbound->start_location,
                 'start_timezone' => $outbound->start_timezone,
-                'distance_km' => $outbound->distance_km,
-                'duration_minutes' => $outbound->duration_minutes,
             ]);
+            // When routing is available, measure the return direction on save.
+            if (blank(config('ai.routing_key'))) {
+                $stop->distance_km = $outbound->distance_km;
+                $stop->duration_minutes = $outbound->duration_minutes;
+            }
         }
         if (! $booking && $request->filled('date')) {
             $stop->start_date = $request->query('date');
@@ -71,6 +74,7 @@ class ItineraryStopController extends Controller
                 'start_location' => $selectedSuggestion['from'],
                 'end_location' => $selectedSuggestion['to'],
                 'start_timezone' => $selectedSuggestion['timezone'],
+                'start_time' => $selectedSuggestion['start_time'] ?? null,
             ]);
         }
 
@@ -81,7 +85,7 @@ class ItineraryStopController extends Controller
     {
         $stop = $trip->stops()->create($this->stopData($request));
 
-        return $this->backToDay($trip, $stop, 'Eintrag zum Tagesplan hinzugefügt.');
+        return redirect()->to($stop->dayPlanUrl())->with('status', 'Eintrag zum Tagesplan hinzugefügt.');
     }
 
     public function edit(Trip $trip, ItineraryStop $stop, TripPlaces $tripPlaces): View
@@ -100,7 +104,7 @@ class ItineraryStopController extends Controller
         unset($data['booking_id'], $data['kind']);
         $stop->update($data);
 
-        return $this->backToDay($trip, $stop, 'Eintrag aktualisiert.');
+        return redirect()->to($stop->dayPlanUrl())->with('status', 'Eintrag aktualisiert.');
     }
 
     public function destroy(Trip $trip, ItineraryStop $stop): RedirectResponse
@@ -108,7 +112,7 @@ class ItineraryStopController extends Controller
         $this->authorize('update', $trip);
         $stop->delete();
 
-        return $this->backToDay($trip, $stop, 'Eintrag aus dem Tagesplan entfernt.');
+        return redirect()->to($stop->dayPlanUrl())->with('status', 'Eintrag aus dem Tagesplan entfernt.');
     }
 
     private function stopData(ItineraryStopRequest $request): array
@@ -119,19 +123,13 @@ class ItineraryStopController extends Controller
             $routing = app(DriveRouting::class);
             $route = $routing->measure($data['start_location'], $data['end_location']);
             if (! $route) {
-                throw ValidationException::withMessages(['distance_km' => $routing->failure ?: 'Die Route konnte nicht berechnet werden.']);
+                throw ValidationException::withMessages(['drive_routing' => $routing->failure ?: 'Die Route konnte nicht berechnet werden.']);
             }
             $data['distance_km'] ??= $route['distance_km'];
             $data['duration_minutes'] ??= $route['duration_minutes'];
         }
 
         return $data;
-    }
-
-    private function backToDay(Trip $trip, ItineraryStop $stop, string $message): RedirectResponse
-    {
-        return redirect()->to(route('trips.show', [$trip, 'tag' => $stop->start_date->toDateString()]).'#tagesplan')
-            ->with('status', $message);
     }
 
     private function placesForForm(Trip $trip, ItineraryStop $stop, TripPlaces $tripPlaces): array

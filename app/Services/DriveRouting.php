@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Http;
 
 class DriveRouting
 {
+    public const SOURCE = ['title' => 'Fahrdaten © openrouteservice.org by HeiGIT · © OpenStreetMap contributors', 'url' => 'https://openrouteservice.org/'];
+
     private array $places = [];
 
     private array $routes = [];

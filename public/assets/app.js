@@ -150,6 +150,9 @@ document.querySelectorAll('[data-drive-suggestions]').forEach((section) => {
         if (!fields.start_timezone.value || fields.start_timezone.value === previous?.dataset.zone) {
             fields.start_timezone.value = link.dataset.zone;
         }
+        if (!fields.start_time.value || fields.start_time.value === previous?.dataset.time) {
+            fields.start_time.value = link.dataset.time;
+        }
         fields.start_location.value = link.dataset.from;
         fields.end_location.value = link.dataset.to;
         fields.start_location.dispatchEvent(new Event('input', {bubbles: true}));
@@ -180,6 +183,36 @@ document.querySelectorAll('[data-drive-directions]').forEach((link) => {
     fields.start_location.addEventListener('input', updateDirections);
     fields.end_location.addEventListener('input', updateDirections);
     updateDirections();
+});
+
+document.querySelectorAll('form[data-drive-submit]').forEach((form) => {
+    let activeButton;
+    let originalLabel;
+    form.addEventListener('submit', (event) => {
+        if (event.defaultPrevented) return;
+        if (form.getAttribute('aria-busy') === 'true') {
+            event.preventDefault();
+            return;
+        }
+        form.setAttribute('aria-busy', 'true');
+        activeButton = event.submitter ?? form.querySelector('button[type="submit"]');
+        if (!activeButton) return;
+        // A named submitter must still be included in the POST.
+        activeButton.setAttribute('aria-disabled', 'true');
+        if (activeButton.dataset.busyLabel) {
+            originalLabel = Array.from(activeButton.childNodes);
+            activeButton.textContent = activeButton.dataset.busyLabel;
+        }
+    });
+    window.addEventListener('pageshow', () => {
+        form.removeAttribute('aria-busy');
+        if (activeButton) {
+            activeButton.removeAttribute('aria-disabled');
+            if (originalLabel) activeButton.replaceChildren(...originalLabel);
+        }
+        activeButton = null;
+        originalLabel = null;
+    });
 });
 
 document.querySelectorAll('[data-copy-to-end-date]').forEach((startDate) => {

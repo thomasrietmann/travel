@@ -10,10 +10,10 @@
                     <a href="{{ route('trips.planner.show', $trip) }}#vorschlaege" class="planner-link">Letzten Entwurf öffnen</a>
                 @endif
                 <a href="{{ route('trips.planner.show', [$trip, 'neu' => 1]) }}#planung" class="planner-primary">Reise planen</a>
+                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}" class="planner-secondary">Fahrt hinzufügen</a>
                 <details class="planner-manual">
-                    <summary>Manuell eintragen</summary>
+                    <summary>Weitere Einträge</summary>
                     <div>
-                        <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}">Autofahrt planen</a>
                         <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}">Aktivität planen</a>
                         <a href="{{ route('trips.stops.create', $trip) }}">Stopp hinzufügen</a>
                     </div>
@@ -43,6 +43,7 @@
         @php
             $day = \Illuminate\Support\Carbon::parse($date)->locale('de');
             $hasTimedEntries = $events->contains(fn ($entry) => $entry['time'] !== null);
+            $canPlanDay = (! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']);
         @endphp
         <details id="tag-{{ $date }}" class="itinerary-day scroll-mt-4 border-t border-slate-200" @if ($flightsOnly || $openDay === $date) open @endif>
             <summary class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-slate-50 sm:px-6">
@@ -58,19 +59,28 @@
             @if (! empty($driveSuggestions[$date]))
                 <div class="mx-4 mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 sm:mx-6">
                     <h3 class="text-xs font-semibold text-slate-600">{{ count($driveSuggestions[$date]) === 1 ? 'Vorgeschlagene Fahrt' : 'Vorgeschlagene Fahrten' }}</h3>
+                    @if (filled(config('ai.routing_key')))
+                        <p class="mt-1 text-xs text-slate-600">Beim Hinzufügen berechnet openrouteservice aus Start und Ziel die Distanz und Fahrzeit.</p>
+                    @endif
                     <ul class="divide-y divide-slate-200">
                         @foreach ($driveSuggestions[$date] as $suggestion)
                             <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5">
                                 <div class="min-w-0 break-words">
                                     <p class="text-sm font-semibold text-slate-950">{{ $suggestion['fromLabel'] }} → {{ $suggestion['toLabel'] }}</p>
-                                    <p class="text-xs text-slate-600">{{ $suggestion['reason'] }}</p>
+                                    <p class="text-xs text-slate-600">{{ $suggestion['reason'] }}@if (isset($suggestion['start_time'])) · Abfahrt {{ $suggestion['start_time'] }}@endif</p>
                                 </div>
-                                @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
-                                    <a class="text-sm font-medium underline" href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => 'drive', 'suggestion' => $suggestion['key']]) }}#planung">Transfer vorschlagen</a>
-                                @endif
-                                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date, 'suggestion' => $suggestion['key']]) }}"
-                                   class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-                                   aria-label="Fahrt von {{ $suggestion['fromLabel'] }} nach {{ $suggestion['toLabel'] }} planen">Fahrt planen</a>
+                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <form data-drive-submit method="POST" action="{{ route('trips.drive-suggestions.store', [$trip, $date, $suggestion['key']]) }}">
+                                        @csrf
+                                        @if (filled(config('ai.routing_key')))
+                                            <input type="hidden" name="measure_drive" value="1">
+                                        @endif
+                                        <button type="submit" class="planner-secondary" data-busy-label="Wird hinzugefügt …"
+                                                aria-label="Fahrt von {{ $suggestion['fromLabel'] }} nach {{ $suggestion['toLabel'] }} hinzufügen">Fahrt hinzufügen</button>
+                                    </form>
+                                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date, 'suggestion' => $suggestion['key']]) }}"
+                                       class="planner-link text-sm" aria-label="Fahrt von {{ $suggestion['fromLabel'] }} nach {{ $suggestion['toLabel'] }} anpassen">Anpassen</a>
+                                </div>
                             </li>
                         @endforeach
                     </ul>
@@ -83,7 +93,7 @@
                         $stop = $event['stop'];
                         $flight = ($booking?->category ?? $stop?->planning_category) === 'flight';
                     @endphp
-                    <li class="grid min-w-0 grid-cols-1 items-baseline gap-y-1 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-4">
+                    <li @if ($stop?->kind === 'drive') id="fahrt-{{ $stop->id }}" @endif class="grid min-w-0 scroll-mt-4 grid-cols-1 items-baseline gap-y-1 py-3 text-sm target:bg-teal-50 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-4">
                         <div class="col-start-1 row-start-1 min-w-0 break-words text-xs leading-5 text-slate-600">
                             <span class="font-semibold text-slate-700">{{ $event['label'] }}{{ $stop?->planning_category ? ' · geplant' : '' }}</span>
                             @if ($event['time'])
@@ -103,6 +113,9 @@
                             @if ($event['location']) <p class="mt-0.5 text-slate-700">{{ $event['location'] }}</p> @endif
                             @if (!empty($event['driveDetails']))
                                 <p class="mt-0.5 text-sm text-slate-700">{{ $event['driveDetails'] }}</p>
+                            @endif
+                            @if ($canEdit && $stop?->kind === 'drive')
+                                @include('itinerary.measure-drive')
                             @endif
                             @if ($event['endClock'])
                                 <p class="text-xs text-slate-600">{{ $stop?->kind === 'drive' ? 'Geplante Ankunft' : ($flight ? 'Ankunft' : 'Ende') }} {{ $event['endClock'] }} {{ $event['endZone'] }}</p>
@@ -144,18 +157,14 @@
                 @include('planner.panel')
             @elseif ($canEdit && ! $flightsOnly)
                 <div class="flex flex-wrap items-start gap-2 px-4 pb-4 text-sm font-medium sm:px-6">
-                    @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
-                        @foreach (['overview' => 'Tag planen', 'drive' => 'Fahrt ergänzen', 'meal' => 'Restaurant finden'] as $focus => $label)
-                            <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => $focus]) }}#planung" class="{{ $focus === 'overview' ? 'planner-primary' : 'planner-secondary' }}">{{ $label }}</a>
-                        @endforeach
+                    @if ($canPlanDay)
+                        <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => 'overview']) }}#planung" class="planner-primary">Tag planen</a>
                     @endif
-                    <details class="planner-manual">
-                        <summary>Manuell eintragen</summary>
-                        <div>
-                            <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}">Autofahrt an diesem Tag planen</a>
-                            <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}">Aktivität an diesem Tag planen</a>
-                        </div>
-                    </details>
+                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}" class="planner-secondary">{{ empty($driveSuggestions[$date]) ? 'Fahrt hinzufügen' : 'Eigene Fahrt hinzufügen' }}</a>
+                    @if ($canPlanDay)
+                        <a href="{{ route('trips.planner.show', [$trip, 'day' => $date, 'focus' => 'meal']) }}#planung" class="planner-secondary">Restaurant finden</a>
+                    @endif
+                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}" class="planner-manual px-2 py-2.5 hover:underline">Aktivität hinzufügen</a>
                 </div>
             @endif
         </details>

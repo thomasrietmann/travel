@@ -49,15 +49,27 @@ class TripDayPlanningTest extends TestCase
         $routing->shouldReceive('measure')->with('Hotel', 'Park')->times(3)->andReturn(
             ['distance_km' => 12.75, 'duration_minutes' => 20], ['distance_km' => 12.75, 'duration_minutes' => 20], null,
         );
-        $this->get(route('trips.stops.create', [$trip, 'kind' => 'drive']))->assertOk()->assertSeeText('Fehlende Fahrdaten berechnen und speichern');
+        $form = route('trips.stops.create', [$trip, 'kind' => 'drive']);
+        $this->get($form)->assertOk()->assertSee('name="measure_drive" value="1" checked', false)
+            ->assertSeeText('Fehlende Distanz und Fahrzeit berechnen')->assertSeeText('Fahrt speichern');
         $this->post(route('trips.stops.store', $trip), $fields)->assertSessionHasNoErrors();
         $drive = $trip->stops()->sole();
         $this->assertEquals([12.75, 20], [$drive->distance_km, $drive->duration_minutes]);
         $edit = route('trips.stops.update', [$trip, $drive]);
         $this->put($edit, [...$fields, 'distance_km' => '15.50', 'duration_minutes' => ''])->assertSessionHasNoErrors();
-        $this->put($edit, [...$fields, 'distance_km' => '', 'duration_minutes' => ''])->assertSessionHasErrors('distance_km');
+        $editForm = route('trips.stops.edit', [$trip, $drive]);
+        $this->get($editForm)->assertOk()->assertDontSee('name="measure_drive" value="1" checked', false);
+        $this->from($editForm)->put($edit, [...$fields, 'distance_km' => '', 'duration_minutes' => '', 'notes' => 'Pause am See'])
+            ->assertSessionHasErrors('drive_routing')->assertRedirect($editForm);
+        $this->get($editForm)->assertOk()->assertSeeText('Die Route konnte nicht berechnet werden.')->assertSee('value="Hotel"', false)
+            ->assertSee('value="Park"', false)->assertSeeText('Pause am See')->assertSee('name="measure_drive" value="1" checked', false);
         $drive->refresh();
         $this->assertEquals([15.50, 20], [$drive->distance_km, $drive->duration_minutes]);
+        $this->put($edit, [...$fields, 'measure_drive' => '0', 'notes' => 'Pause am See', 'distance_km' => '', 'duration_minutes' => ''])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Pause am See', $drive->fresh()->notes);
+        $this->assertNull($drive->fresh()->distance_km);
+        $this->assertSame(1, $trip->stops()->count());
         Http::assertNothingSent();
     }
 
@@ -78,20 +90,25 @@ class TripDayPlanningTest extends TestCase
             'start_time' => '09:00', 'end_time' => '17:30', 'start_location' => 'Haupteingang',
             'notes' => 'Fastpass gekauft, gültig ab 10 Uhr.',
         ];
-        $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Autofahrt planen')->assertSeeText('Aktivität planen');
+        $this->get(route('trips.show', $trip))->assertOk()->assertSeeText('Fahrt hinzufügen')->assertSeeText('Aktivität planen');
         $this->get(route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $day]))
             ->assertOk()->assertSee($day)->assertSee('name="distance_km"', false);
-        $this->post($store, $drive)->assertSessionHasNoErrors()->assertRedirect($planUrl);
+        $firstSave = $this->post($store, $drive)->assertSessionHasNoErrors();
         $outbound = $trip->stops()->sole();
+        $firstSave->assertRedirect($outbound->dayPlanUrl());
         $returnUrl = route('trips.stops.create', [$trip, 'kind' => 'drive', 'return_from' => $outbound->id]);
         $this->get($returnUrl)->assertOk()->assertViewHas('stop', fn ($stop) =>
             $stop->start_location === 'Freizeitpark' && $stop->end_location === 'Parkhotel'
             && $stop->start_date->toDateString() === $day && $stop->start_time === null
             && $stop->start_timezone === 'America/New_York' && $stop->duration_minutes === 35 && (float) $stop->distance_km === 12.75
         );
+        config(['ai.routing_key' => 'test-only']);
+        $this->get($returnUrl)->assertOk()->assertViewHas('stop', fn ($stop) => $stop->distance_km === null && $stop->duration_minutes === null)
+            ->assertSee('name="measure_drive" value="1" checked', false);
         $this->assertDatabaseCount('itinerary_stops', 1);
-        $this->post($store, [...$drive, 'start_time' => '18:00', 'start_location' => 'Freizeitpark', 'end_location' => 'Parkhotel'])
-            ->assertSessionHasNoErrors()->assertRedirect($planUrl);
+        $returnSave = $this->post($store, [...$drive, 'start_time' => '18:00', 'start_location' => 'Freizeitpark', 'end_location' => 'Parkhotel'])
+            ->assertSessionHasNoErrors();
+        $returnSave->assertRedirect($trip->stops()->where('start_location', 'Freizeitpark')->sole()->dayPlanUrl());
         $this->post($store, $activity)->assertSessionHasNoErrors()->assertRedirect($planUrl);
 
         $response = $this->get($planUrl)->assertOk()->assertSee($returnUrl)
@@ -151,7 +168,7 @@ class TripDayPlanningTest extends TestCase
         $viewer = User::factory()->create();
         $trip->sharedUsers()->attach($viewer, ['role' => 'reader']);
         $this->actingAs($viewer)->get(route('trips.show', $trip))->assertOk()
-            ->assertSeeText('Hotel → Park')->assertDontSeeText('Autofahrt planen')->assertDontSeeText('Rückfahrt planen');
+            ->assertSeeText('Hotel → Park')->assertDontSeeText('Fahrt hinzufügen')->assertDontSeeText('Rückfahrt planen');
         $this->post($store, $drive)->assertForbidden();
         $this->get(route('trips.stops.create', [$trip, 'kind' => 'drive', 'return_from' => $saved->id]))->assertForbidden();
         $this->actingAs($other->user)->get(route('trips.stops.create', [$other, 'kind' => 'drive', 'return_from' => $saved->id]))->assertNotFound();
