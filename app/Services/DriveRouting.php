@@ -61,6 +61,7 @@ class DriveRouting
             return $this->routes[$key] = [
                 'distance_km' => round($summary['distance'] / 1000, 2), 'duration_minutes' => (int) ceil($summary['duration'] / 60),
                 'from' => $origin['label'], 'to' => $destination['label'],
+                'from_coordinates' => $origin['point'], 'to_coordinates' => $destination['point'],
             ];
         } catch (ConnectionException) {
             $this->failure = 'Der Routendienst konnte nicht rechtzeitig erreicht werden.';

@@ -286,6 +286,8 @@ class TripPlannerTest extends TestCase
             $checks = $check([self::DRIVE, $otherDay])['checks'];
             $this->assertSame([true, false], array_column($checks, 'fits'));
             $this->assertSame(22, $checks[0]['route']['duration_minutes']);
+            $this->assertSame([8.3, 47], $checks[0]['route']['from_coordinates']);
+            $this->assertSame([8.4, 47.1], $checks[0]['route']['to_coordinates']);
 
             return ['questions' => [], 'suggestions' => [
                 $this->plan([...self::DRIVE, 'start_time' => '06:00'])['suggestions'][0], $this->plan($otherDay)['suggestions'][0],

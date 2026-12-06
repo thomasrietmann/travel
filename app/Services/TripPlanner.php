@@ -81,6 +81,9 @@ class TripPlanner
                 $check = ['index' => $index, 'fits' => $fits];
                 if ($fits && $routing && $idea['category'] === 'drive') {
                     $check['route'] = $this->measureDrive($routing, $context, $idea);
+                    if (! $check['route']) {
+                        $check['route_lookup_failed'] = true;
+                    }
                     if (($check['route']['window']['fits'] ?? true) === false) {
                         $check['fits'] = false;
                         $transferConflicts[] = $this->transferConflict($idea, $check['route']);

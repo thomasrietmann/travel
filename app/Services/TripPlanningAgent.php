@@ -47,6 +47,10 @@ class TripPlanningAgent
         belastbare Abfahrt, setze null. Unterscheide Abfahrt, Ankunft und Abflug. Prüfe beim Flughafentransfer
         das Flugsegment und die Unterkunft der vorherigen Nacht. Ein Hotel am Abend kann in einer anderen Stadt liegen.
         Nenne vorgeschlagene Taxis als Vorschlag. Behaupte eine Vorbestellung nur bei einer vorhandenen Buchung.
+        Lass den Transportagenten beide Endpunkte einzeln identifizieren. Nutze die vorhandene genaue Adresse,
+        sonst den eindeutigen Ortsnamen mit Stadt und Land. Übergib beide über check_plan. TripControl löst
+        sie vor der Streckenberechnung in Kartenkoordinaten auf. Verwende keine geratenen Koordinaten.
+        Übernimm Koordinaten direkt nur, wenn die reisende Person sie ausdrücklich angegeben hat.
         Verwende für das Routing die Adresse oder den Ortsnamen mit Stadt. Hinweise wie Haupteingang oder
         Abflugebene gehören in die Beschreibung. Bei route=null versuche eine präzisere belegte Adresse
         oder frage nach dem fehlenden Ort.
@@ -122,7 +126,7 @@ class TripPlanningAgent
         ];
         $tool = [
             'type' => 'function', 'name' => 'check_plan',
-            'description' => 'Prüft Vorschläge gemeinsam gegen die bestehenden Reiseeinträge. Liefere alle Kandidaten in Reihenfolge. Bei reinen Rückfragen genügt eine leere Liste.',
+            'description' => 'Prüft Vorschläge gegen die bestehenden Reiseeinträge und löst bei aktivierter Fahrdatenberechnung Start und Ziel vor dem Routing in Kartenpunkte auf. Liefere alle Kandidaten in Reihenfolge. Bei reinen Rückfragen genügt eine leere Liste.',
             'parameters' => $this->objectSchema(['suggestions' => $this->suggestionsSchema($fields)]),
         ];
 
@@ -158,7 +162,10 @@ class TripPlanningAgent
                 }
                 $result = ['index' => $index, 'fits' => $check['fits']];
                 if (array_key_exists('route', $check)) {
-                    $result['route'] = $check['route'] ? Arr::only($check['route'], ['distance_km', 'duration_minutes']) : null;
+                    $result['route'] = $check['route'] ? Arr::only($check['route'], ['distance_km', 'duration_minutes', 'from_coordinates', 'to_coordinates']) : null;
+                }
+                if (! empty($check['route_lookup_failed'])) {
+                    $result['route_lookup_failed'] = true;
                 }
                 $results[] = $result;
             }
