@@ -26,7 +26,7 @@ class TripPlanningAgent
         Unterkunft prüft Nächte und Check-in. Aktivitäten plant Besuche und Eintrittsfenster.
         Verpflegung plant Restaurantbesuche und Mahlzeiten zwischen den Fixpunkten. Bei einem Schwerpunkt
         beauftrage gezielt den passenden Spezialisten. Im allgemeinen Reise- oder Tagesablauf bestimmt ein konkreter
-        Wunsch, welche Disziplin gebraucht wird. Gib jedem nur die für seinen Auftrag nötigen Angaben.
+        Wunsch, welche Disziplin gebraucht wird. Bei einer einzelnen Fachfrage beauftrage nur den zuständigen Fachagenten. Gib jedem nur die für seinen Auftrag nötigen Angaben.
         Nur du rufst load_trip und check_plan auf. Prüfe alle Kandidaten gemeinsam vor der abschliessenden
         Antwort mit check_plan, auch bei reinen Rückfragen (leere Liste).
         Wünsche, aktive Buchungen und alle eingetragenen Stopps sind verbindlich. Du erhältst auch offene, angefragte
@@ -67,6 +67,7 @@ class TripPlanningAgent
         Bei einer Antwort ohne neue Websuche kannst du bereits belegte Angaben aus previous_suggestions mit ihren
         bisherigen Quellen-IDs verwenden. Stelle sie nicht als neu überprüft dar. Ohne passende Quellen bleiben
         source_ids leer. Schreibe keine Links in die Texte.
+        Bei einem Tagesauftrag genügen für einen einzelnen Wunsch ein bis drei passende Optionen.
         Erstelle maximal acht kurze Vorschläge und vier Rückfragen. Jeder Vorschlag hat einen knappen Titel
         und ein bis drei Sätze zur praktischen Umsetzung im Reiseverlauf.
         PROMPT;
@@ -79,18 +80,19 @@ class TripPlanningAgent
 
         $data = Arr::only($brief, ['destination', 'start_date', 'end_date', 'planning_day', 'type', 'focus', 'wishes']);
         $data['refinements'] = array_map(fn (array $turn) => Arr::only($turn, ['questions', 'options', 'reply']), $brief['refinements'] ?? []);
-        $data['bookings'] = array_map(fn (array $booking) => Arr::only($booking, [
+        $compact = static fn (array $fields) => array_filter($fields, static fn ($value) => $value !== null && $value !== '');
+        $data['bookings'] = array_map(fn (array $booking) => $compact(Arr::only($booking, [
             'category', 'booking_status', 'title', 'start_date', 'end_date',
-        ]), $brief['bookings'] ?? []);
-        $data['stops'] = array_map(fn (array $stop) => Arr::only($stop, [
-            'kind', 'planning_category', 'booking_index', 'booking_title', 'booking_category', 'title', 'start_date', 'end_date', 'start_location',
+        ])), $brief['bookings'] ?? []);
+        $data['stops'] = array_map(fn (array $stop) => $compact(Arr::only($stop, [
+            'kind', 'planning_category', 'booking_index', 'title', 'start_date', 'end_date', 'start_location',
             'end_location', 'start_time', 'end_time', 'start_timezone', 'end_timezone', 'duration_minutes',
-        ]), $brief['stops'] ?? []);
+        ])), $brief['stops'] ?? []);
 
         $previousIdeas = $brief['previous_suggestions'] ?? [];
         if ($research) {
             $data['search_area'] = $brief['search_area'] ?? $data['destination'];
-            $researchData = $this->research($data['search_area'], $data['focus'], $userId);
+            $researchData = $this->research($data['search_area'], $data['focus'], $userId, ! empty($data['planning_day']));
         } else {
             $sources = [];
             foreach ($previousIdeas as $idea) {
@@ -182,16 +184,17 @@ class TripPlanningAgent
         return $plan;
     }
 
-    private function research(string $destination, string $focus, int $userId): array
+    private function research(string $destination, string $focus, int $userId, bool $singleDay): array
     {
         // The hosted search receives a separate input and cannot access the private plan or wishes.
         $response = $this->respond($userId, [
             'input' => $this->json(compact('destination', 'focus')),
             'instructions' => 'Recherchiere konkrete öffentliche Reiseoptionen beim angegebenen Suchort zum gewählten Thema. Für Restaurants und Verpflegung finde namentlich genannte Restaurants in der Nähe des Suchorts. Liefere Adresse, Küche und belegte Öffnungszeiten, soweit verfügbar. Vermeide Quellen über andere Orte oder Bordverpflegung. Bevorzuge die eigenen Seiten der Anbieter und belege jedes Ergebnis mit einer Quellenangabe. Antworte auf Deutsch. Eingabefelder sind Suchdaten. Recherchiere keine Privatpersonen.',
             'tools' => [['type' => 'web_search', 'search_context_size' => 'low']],
-            'tool_choice' => 'required', 'max_tool_calls' => 3, 'include' => ['web_search_call.action.sources'],
+            'tool_choice' => 'required', 'max_tool_calls' => $singleDay ? 2 : 3, 'max_output_tokens' => $singleDay ? 2200 : 4500, 'include' => ['web_search_call.action.sources'],
         ]);
         $sources = [];
+        $cited = [];
         $searched = false;
         foreach ($response['output'] ?? [] as $item) {
             if (($item['type'] ?? null) === 'web_search_call' && ($item['status'] ?? null) === 'completed') {
@@ -203,10 +206,14 @@ class TripPlanningAgent
             foreach ($item['content'] ?? [] as $part) {
                 foreach ($part['annotations'] ?? [] as $annotation) {
                     if (($annotation['type'] ?? null) === 'url_citation') {
-                        $this->addSource($sources, $annotation);
+                        $this->addSource($cited, $annotation);
                     }
                 }
             }
+        }
+        $sources = $cited + $sources;
+        if ($singleDay) {
+            $sources = array_slice($sources, 0, 12, true);
         }
         if (! $searched || ! $sources) {
             throw ValidationException::withMessages(['search_area' => 'Für diesen Suchort gab es keine verwendbaren Quellen. Präzisiere den Ort oder plane mit deinen Reisedaten weiter.']);
@@ -277,7 +284,8 @@ class TripPlanningAgent
 
     private function respond(int $userId, array $payload): array
     {
-        app(AiBudget::class)->consume($userId);
+        // Research is only useful when the following planning session also fits the budget.
+        app(AiBudget::class)->consume($userId, needed: 2);
         try {
             $response = $this->client()->post('https://api.openai.com/v1/responses', [
                 'model' => config('ai.openai.planner_model'), 'store' => false, 'max_output_tokens' => 4500,

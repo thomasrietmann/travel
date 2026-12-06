@@ -79,13 +79,14 @@ class TripPlanningAgentTest extends TestCase
         ]);
         $this->sessionFake([self::CANDIDATE], $this->answer(['source_ids' => [1]]), [self::URL => Http::response($research)]);
         $turn = ['questions' => ['Wann möchtet ihr essen?'], 'options' => [], 'reply' => 'Nach unserer Rückfahrt.'];
-        $result = $this->generate(research: true, brief: [...self::BRIEF, 'search_area' => 'Kleinbasel', 'refinements' => [$turn]]);
+        $result = $this->generate(research: true, brief: [...self::BRIEF, 'planning_day' => '2027-04-02', 'search_area' => 'Kleinbasel', 'refinements' => [$turn]]);
         $this->assertSame([['url' => $url, 'title' => 'Basel Tourismus']], $result['suggestions'][0]['sources']);
         $search = Http::recorded()->first()[0];
         $this->assertSame(['destination' => 'Kleinbasel', 'focus' => 'Verpflegung'], json_decode($search['input'], true));
         $this->assertSame('required', $search['tool_choice']);
         $this->assertSame('web_search', $search['tools'][0]['type']);
-        $this->assertSame(3, $search['max_tool_calls']);
+        $this->assertSame(2, $search['max_tool_calls']);
+        $this->assertSame(2200, $search['max_output_tokens']);
         $private = $this->toolResults()[0];
         $this->assertSame('Basel', $private['reiseauftrag']['destination']);
         $this->assertSame([$turn], $private['reiseauftrag']['refinements']);
@@ -188,6 +189,18 @@ class TripPlanningAgentTest extends TestCase
         app(\App\Services\AiBudget::class)->consume(503);
         $this->expectExceptionMessage('tägliche AI-Limit');
         $this->generate();
+    }
+
+    public function test_research_skips_paid_requests_when_only_one_budget_slot_remains(): void
+    {
+        config(['ai.daily_limit' => 1]);
+        Http::fake();
+        try {
+            $this->generate(research: true);
+            $this->fail('Expected the budget check before research');
+        } catch (\App\Exceptions\AiBudgetExceeded) {
+            Http::assertNothingSent();
+        }
     }
 
     public function test_http_errors_are_generic(): void

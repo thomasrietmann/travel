@@ -60,6 +60,7 @@ class PlanningSession
         $turn = null;
         $handled = [];
         $checked = false;
+        $pollDelayMs = 500;
         do {
             $session = $this->body($this->api()->get($url));
             $status = $session['status'] ?? '';
@@ -72,6 +73,7 @@ class PlanningSession
             if (! in_array($status, ['idle', 'requires_action', 'in_progress'], true)) {
                 throw new RuntimeException(self::ERROR);
             }
+            $previousCount = count($handled);
             foreach ($session['required_actions'] ?? [] as $action) {
                 $call = $action['call_id'] ?? null;
                 if (($action['type'] ?? null) !== 'function_call' || ! is_string($call) || $call === ''
@@ -85,8 +87,10 @@ class PlanningSession
                     $turn = $action['turn_id'];
                     $output = $brief;
                 } elseif ($action['name'] === 'check_plan' && $action['turn_id'] === $turn && count($handled) < 4) {
-                    $specialists = $this->body($this->api()->get($url.'/subagents', ['limit' => 1]));
-                    if (empty($specialists['data'][0]['id'])) {
+                    if (! $checked) {
+                        $specialists = $this->body($this->api()->get($url.'/subagents', ['limit' => 1]));
+                    }
+                    if (! $checked && empty($specialists['data'][0]['id'])) {
                         $output = ['status' => 'delegation_required', 'instruction' =>
                             'Die Prüfung steht aus. Starte jetzt einen nativen Subagenten für den Schwerpunkt, warte auf seinen Beitrag und rufe check_plan erneut auf.'];
                     } else {
@@ -98,11 +102,12 @@ class PlanningSession
                 }
                 $this->body($this->api()->post($url.'/events', ['events' => [[
                     'type' => 'agent.session.input.tool_result', 'turn_id' => $turn,
-                    'call_id' => $call, 'success' => true, 'output' => json_encode($output, JSON_THROW_ON_ERROR),
+                    'call_id' => $call, 'success' => true, 'output' => json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 ]]]));
                 $handled[$call] = true;
             }
-            Sleep::for(1)->second();
+            $pollDelayMs = count($handled) > $previousCount ? 500 : min(2000, $pollDelayMs * 2);
+            Sleep::for($pollDelayMs)->milliseconds();
         } while (microtime(true) < $deadline);
         throw new RuntimeException(self::ERROR);
     }
