@@ -6,6 +6,7 @@ use App\Http\Requests\TripRequest;
 use App\Models\BookingImport;
 use App\Models\Trip;
 use App\Services\DocumentStorage;
+use App\Services\TripDriveSuggestions;
 use App\Services\TripItinerary;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,7 +31,7 @@ class TripController extends Controller
         return redirect()->route('trips.show', $trip)->with('status', 'Reise wurde erstellt.');
     }
 
-    public function show(Request $request, Trip $trip, TripItinerary $itinerary): View
+    public function show(Request $request, Trip $trip, TripItinerary $itinerary, TripDriveSuggestions $suggestions): View
     {
         $this->authorize('view', $trip);
 
@@ -51,6 +52,8 @@ class TripController extends Controller
 
         $flightsOnly = $request->query('plan') === 'fluege';
         $plan = $itinerary->forTrip($trip, $flightsOnly);
+        $canEdit = $request->user()->can('update', $trip);
+        $driveSuggestions = $canEdit && ! $flightsOnly ? $suggestions->forTrip($trip) : [];
         $dates = $plan['days']->keys();
         $requestedDay = $request->query('tag');
         $today = today()->toDateString();
@@ -58,7 +61,7 @@ class TripController extends Controller
             ? $requestedDay
             : ($dates->first(fn ($date) => $date >= $today) ?? $dates->first());
 
-        return view('trips.show', compact('trip', 'plan', 'flightsOnly', 'openDay'));
+        return view('trips.show', compact('trip', 'plan', 'flightsOnly', 'openDay', 'canEdit', 'driveSuggestions'));
     }
 
     public function edit(Trip $trip): View

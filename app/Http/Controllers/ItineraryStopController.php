@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ItineraryStopRequest;
 use App\Models\ItineraryStop;
 use App\Models\Trip;
+use App\Services\TripDriveSuggestions;
+use App\Services\TripPlaces;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -13,16 +15,18 @@ use Illuminate\View\View;
 
 class ItineraryStopController extends Controller
 {
-    public function create(Request $request, Trip $trip): View
+    public function create(Request $request, Trip $trip, TripPlaces $tripPlaces, TripDriveSuggestions $suggestions): View|RedirectResponse
     {
         $this->authorize('update', $trip);
         $query = Validator::make($request->query(), [
             'kind' => ['sometimes', 'string', Rule::in(ItineraryStop::KINDS)],
             'date' => ['sometimes', 'date_format:Y-m-d'],
             'return_from' => ['sometimes', 'integer'],
+            'suggestion' => ['sometimes', 'required', 'string', 'max:64', 'prohibits:return_from,booking'],
         ]);
         abort_if($query->fails(), 404);
         $kind = $request->query('kind', $request->filled('return_from') ? 'drive' : 'stop');
+        abort_if($request->has('suggestion') && ($kind !== 'drive' || ! $request->filled('date')), 404);
         $booking = $request->filled('booking') ? $trip->bookings()->findOrFail($request->integer('booking')) : null;
         abort_if($booking && $kind !== 'stop', 404);
         $start = $booking?->start_date ?? $trip->start_date;
@@ -51,7 +55,24 @@ class ItineraryStopController extends Controller
             $stop->start_date = $request->query('date');
         }
 
-        return view('itinerary.form', compact('trip', 'booking', 'stop'));
+        $places = $this->placesForForm($trip, $stop, $tripPlaces);
+        $driveSuggestions = $kind === 'drive' && ! $request->filled('return_from') ? $suggestions->forTrip($trip) : [];
+        $selectedSuggestion = null;
+        if ($request->filled('suggestion')) {
+            $date = $stop->start_date->toDateString();
+            $selectedSuggestion = collect($driveSuggestions[$date] ?? [])->firstWhere('key', '===', $request->query('suggestion'));
+            if (! $selectedSuggestion) {
+                return redirect()->to(route('trips.show', [$trip, 'tag' => $date]).'#tagesplan')
+                    ->with('status', 'Der Fahrtvorschlag ist nicht mehr aktuell. Hier siehst du den aktuellen Tagesplan.');
+            }
+            $stop->fill([
+                'start_location' => $selectedSuggestion['from'],
+                'end_location' => $selectedSuggestion['to'],
+                'start_timezone' => $selectedSuggestion['timezone'],
+            ]);
+        }
+
+        return view('itinerary.form', compact('trip', 'booking', 'stop', 'places', 'driveSuggestions', 'selectedSuggestion'));
     }
 
     public function store(ItineraryStopRequest $request, Trip $trip): RedirectResponse
@@ -61,11 +82,14 @@ class ItineraryStopController extends Controller
         return $this->backToDay($trip, $stop, 'Eintrag zum Tagesplan hinzugefügt.');
     }
 
-    public function edit(Trip $trip, ItineraryStop $stop): View
+    public function edit(Trip $trip, ItineraryStop $stop, TripPlaces $tripPlaces): View
     {
         $this->authorize('update', $trip);
 
-        return view('itinerary.form', ['trip' => $trip, 'stop' => $stop, 'booking' => $stop->booking]);
+        return view('itinerary.form', [
+            'trip' => $trip, 'stop' => $stop, 'booking' => $stop->booking,
+            'places' => $this->placesForForm($trip, $stop, $tripPlaces), 'driveSuggestions' => [], 'selectedSuggestion' => null,
+        ]);
     }
 
     public function update(ItineraryStopRequest $request, Trip $trip, ItineraryStop $stop): RedirectResponse
@@ -87,5 +111,15 @@ class ItineraryStopController extends Controller
     {
         return redirect()->to(route('trips.show', [$trip, 'tag' => $stop->start_date->toDateString()]).'#tagesplan')
             ->with('status', $message);
+    }
+
+    private function placesForForm(Trip $trip, ItineraryStop $stop, TripPlaces $tripPlaces): array
+    {
+        if (! in_array($stop->kind, ['drive', 'activity'], true)) {
+            return [];
+        }
+        $trip->loadMissing(['bookings', 'stops']);
+
+        return $tripPlaces->forTrip($trip);
     }
 }

@@ -39,6 +39,24 @@
                 </span>
                 <span class="shrink-0 text-xs text-slate-600">{{ $events->count() }} {{ $events->count() === 1 ? 'Eintrag' : 'Einträge' }}</span>
             </summary>
+            @if (! empty($driveSuggestions[$date]))
+                <div class="mx-4 mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 sm:mx-6">
+                    <h3 class="text-xs font-semibold text-slate-600">{{ count($driveSuggestions[$date]) === 1 ? 'Vorgeschlagene Fahrt' : 'Vorgeschlagene Fahrten' }}</h3>
+                    <ul class="divide-y divide-slate-200">
+                        @foreach ($driveSuggestions[$date] as $suggestion)
+                            <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5">
+                                <div class="min-w-0 break-words">
+                                    <p class="text-sm font-semibold text-slate-950">{{ $suggestion['fromLabel'] }} → {{ $suggestion['toLabel'] }}</p>
+                                    <p class="text-xs text-slate-600">{{ $suggestion['reason'] }}</p>
+                                </div>
+                                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date, 'suggestion' => $suggestion['key']]) }}"
+                                   class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                                   aria-label="Fahrt von {{ $suggestion['fromLabel'] }} nach {{ $suggestion['toLabel'] }} planen">Fahrt planen</a>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
             <ol class="divide-y divide-slate-100 px-4 pb-2 sm:px-6">
                 @foreach ($events as $event)
                     @php

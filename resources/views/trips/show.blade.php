@@ -2,7 +2,6 @@
 
 @section('content')
     @php
-        $canEdit = auth()->user()->can('update', $trip);
         $lightClass = [
             'green' => 'bg-emerald-500',
             'yellow' => 'bg-amber-400',

@@ -1,3 +1,169 @@
+const tripPlaces = Array.from(document.getElementById('trip-places')?.options ?? [], (option) => ({
+    value: option.value,
+    title: option.dataset.title,
+    type: option.dataset.type,
+    dates: option.dataset.dates.split(' '),
+    stays: JSON.parse(option.dataset.stays),
+}));
+
+document.querySelectorAll('[data-trip-place]').forEach((field) => {
+    const input = field.querySelector('input');
+    const mapSearch = field.querySelector('[data-place-search]');
+    function updateMapSearch() {
+        const query = input.value.trim();
+        mapSearch.hidden = !query;
+        if (query) {
+            mapSearch.href = 'https://www.google.com/maps/search/?' + new URLSearchParams({api: '1', query});
+        } else {
+            mapSearch.removeAttribute('href');
+        }
+    }
+    input.addEventListener('input', updateMapSearch);
+    updateMapSearch();
+    if (!tripPlaces.length) return;
+    const button = field.querySelector('[data-place-open]');
+    const popup = field.querySelector('[data-place-popup]');
+    const list = popup.querySelector('[role="listbox"]');
+    const noResults = popup.querySelector('[data-place-empty]');
+    let active = -1;
+
+    input.removeAttribute('list');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', list.id);
+    input.autocomplete = 'off';
+    button.hidden = false;
+
+    function setOpen(open) {
+        popup.hidden = !open;
+        input.setAttribute('aria-expanded', String(open));
+        button.setAttribute('aria-expanded', String(open));
+        input.removeAttribute('aria-activedescendant');
+        active = -1;
+    }
+
+    function show(query) {
+        const day = input.form.elements.start_date.value;
+        const relevant = (place) => day !== '' && (place.dates.includes(day) || place.stays.some((stay) => stay.from <= day && day <= stay.until));
+        const terms = query.toLocaleLowerCase().trim().split(/\s+/);
+        const places = tripPlaces.filter((place) => {
+            const text = [place.title, place.value, place.type].join(' ').toLocaleLowerCase();
+            return terms.every((term) => text.includes(term));
+        }).sort((a, b) => Number(relevant(b)) - Number(relevant(a)));
+
+        list.replaceChildren();
+        places.forEach((place, i) => {
+            const row = document.createElement('li');
+            row.id = list.id + '-' + i;
+            row.dataset.value = place.value;
+            row.setAttribute('role', 'option');
+            row.setAttribute('aria-selected', 'false');
+            row.className = 'cursor-pointer break-words px-3 py-2 text-sm hover:bg-slate-50 aria-selected:bg-slate-100';
+            const name = document.createElement('span');
+            name.className = 'block font-medium text-slate-900';
+            name.textContent = place.title;
+            const detail = document.createElement('span');
+            detail.className = 'block text-xs text-slate-600';
+            detail.textContent = [place.type, place.title === place.value ? '' : place.value].filter(Boolean).join(' · ');
+            row.append(name, detail);
+            list.append(row);
+        });
+        noResults.hidden = places.length > 0;
+        setOpen(true);
+        list.scrollTop = 0;
+    }
+
+    function choose(row) {
+        input.value = row.dataset.value;
+        input.focus();
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        setOpen(false);
+    }
+
+    button.addEventListener('click', () => {
+        input.focus();
+        show('');
+    });
+    input.addEventListener('click', () => show(input.value));
+    input.addEventListener('input', () => {
+        if (document.activeElement === input) show(input.value);
+    });
+    input.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (popup.hidden) show(input.value);
+            if (!list.children.length) return;
+            list.children[active]?.setAttribute('aria-selected', 'false');
+            const last = list.children.length - 1;
+            active = event.key === 'ArrowDown' ? Math.min(active + 1, last) : (active < 0 ? last : Math.max(active - 1, 0));
+            const row = list.children[active];
+            row.setAttribute('aria-selected', 'true');
+            input.setAttribute('aria-activedescendant', row.id);
+            row.scrollIntoView({block: 'nearest'});
+        } else if (event.key === 'Enter' && active >= 0) {
+            event.preventDefault();
+            choose(list.children[active]);
+        } else if (event.key === 'Escape' && !popup.hidden) {
+            event.preventDefault();
+            setOpen(false);
+        }
+    });
+    // Keep focus on the editable combobox while a pointer selects an option.
+    list.addEventListener('mousedown', (event) => event.preventDefault());
+    list.addEventListener('click', (event) => {
+        const row = event.target.closest('[role="option"]');
+        if (row) choose(row);
+    });
+    field.addEventListener('focusout', (event) => {
+        if (!field.contains(event.relatedTarget)) setOpen(false);
+    });
+    document.addEventListener('pointerdown', (event) => {
+        if (!field.contains(event.target)) setOpen(false);
+    });
+    setOpen(false);
+});
+
+document.querySelectorAll('[data-drive-suggestions]').forEach((section) => {
+    const fields = section.closest('form').elements;
+    const days = Array.from(section.querySelectorAll('[data-drive-day]'));
+    const links = Array.from(section.querySelectorAll('[data-drive-suggestion]'));
+    function refresh() {
+        const selectedDay = days.find((group) => group.dataset.driveDay === fields.start_date.value);
+        days.forEach((group) => { group.hidden = group !== selectedDay; });
+        section.hidden = !selectedDay;
+        if (!selectedDay) return;
+        const summary = selectedDay.querySelector('[data-drive-confirmation]');
+        selectedDay.querySelectorAll('[data-drive-suggestion]').forEach((link) => {
+            const matches = fields.start_location.value === link.dataset.from && fields.end_location.value === link.dataset.to;
+            link.querySelector('[data-drive-action]').textContent = matches ? 'Übernommen' : 'Übernehmen';
+            if (summary) {
+                summary.hidden = !matches;
+                selectedDay.querySelector('[data-drive-options]').hidden = matches;
+            }
+        });
+    }
+    links.forEach((link) => link.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const previous = links.find((item) => fields.start_location.value === item.dataset.from && fields.end_location.value === item.dataset.to);
+        if (!fields.start_timezone.value || fields.start_timezone.value === previous?.dataset.zone) {
+            fields.start_timezone.value = link.dataset.zone;
+        }
+        fields.start_location.value = link.dataset.from;
+        fields.end_location.value = link.dataset.to;
+        fields.start_location.dispatchEvent(new Event('input', {bubbles: true}));
+        fields.end_location.dispatchEvent(new Event('input', {bubbles: true}));
+        if (link.closest('[data-drive-options]').hidden) {
+            link.closest('[data-drive-day]').querySelector('[data-drive-confirmation]').focus({preventScroll: true});
+        }
+    }));
+    fields.start_date.addEventListener('change', refresh);
+    fields.start_location.addEventListener('input', refresh);
+    fields.end_location.addEventListener('input', refresh);
+    refresh();
+});
+
 document.querySelectorAll('[data-drive-directions]').forEach((link) => {
     const fields = link.closest('form').elements;
     function updateDirections() {

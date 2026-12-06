@@ -2,35 +2,41 @@
     $drive = $stop->kind === 'drive';
 @endphp
 
-<div class="grid gap-3 sm:grid-cols-2">
-    @if ($drive)
-        <div>
-            <label for="start_location" class="text-sm font-medium">Startort</label>
-            <input id="start_location" name="start_location" required maxlength="255" placeholder="Ort oder Adresse" value="{{ old('start_location', $stop->start_location) }}" class="{{ $inputClass }}">
-            @error('start_location') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-        </div>
-        <div>
-            <label for="end_location" class="text-sm font-medium">Zielort</label>
-            <input id="end_location" name="end_location" required maxlength="255" placeholder="Ort oder Adresse" value="{{ old('end_location', $stop->end_location) }}" class="{{ $inputClass }}">
-            @error('end_location') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-        </div>
-    @else
-        <div>
-            <label for="title" class="text-sm font-medium">Bezeichnung</label>
-            <input id="title" name="title" required maxlength="255" placeholder="z. B. Parkbesuch" value="{{ old('title', $stop->title) }}" class="{{ $inputClass }}">
-            @error('title') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-        </div>
-        <div>
-            <label for="start_location" class="text-sm font-medium">Ort <span class="font-normal text-slate-600">(optional)</span></label>
-            <input id="start_location" name="start_location" maxlength="255" value="{{ old('start_location', $stop->start_location) }}" class="{{ $inputClass }}">
-            @error('start_location') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-        </div>
-    @endif
+<div class="grid items-end gap-3 sm:grid-cols-2">
     <div>
         <label for="start_date" class="text-sm font-medium">Reisetag</label>
         <input type="date" id="start_date" name="start_date" required value="{{ old('start_date', $stop->start_date?->toDateString()) }}" class="{{ $inputClass }}">
         @error('start_date') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
     </div>
+    @unless ($drive)
+        <div>
+            <label for="title" class="text-sm font-medium">Bezeichnung</label>
+            <input id="title" name="title" required maxlength="255" placeholder="z. B. Parkbesuch" value="{{ old('title', $stop->title) }}" class="{{ $inputClass }}">
+            @error('title') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+        </div>
+    @endunless
+</div>
+
+@if ($drive && $driveSuggestions)
+    @include('itinerary.drive-suggestions')
+@endif
+
+<datalist id="trip-places">
+    @foreach ($places as $place)
+        <option value="{{ $place['value'] }}" label="{{ $place['type'] }} · {{ $place['label'] }}"
+                data-title="{{ $place['label'] }}" data-type="{{ $place['type'] }}"
+                data-dates="{{ implode(' ', $place['dates']) }}" data-stays="{{ json_encode($place['stays'] ?? []) }}"></option>
+    @endforeach
+</datalist>
+<div class="grid gap-3 sm:grid-cols-2">
+    @if ($drive)
+        @include('itinerary.place-field', ['field' => 'start_location', 'label' => 'Startort', 'required' => true])
+        @include('itinerary.place-field', ['field' => 'end_location', 'label' => 'Zielort', 'required' => true])
+    @else
+        @include('itinerary.place-field', ['field' => 'start_location', 'label' => 'Ort', 'required' => false])
+    @endif
+</div>
+<div class="grid gap-3 sm:grid-cols-2">
     <div>
         <label for="start_time" class="text-sm font-medium">{{ $drive ? 'Abfahrt' : 'Beginn' }} <span class="font-normal text-slate-600">(optional)</span></label>
         <input type="time" id="start_time" name="start_time" value="{{ old('start_time', substr((string) $stop->start_time, 0, 5)) }}" class="{{ $inputClass }}">
