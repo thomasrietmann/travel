@@ -1,3 +1,21 @@
+document.querySelectorAll('[data-drive-directions]').forEach((link) => {
+    const fields = link.closest('form').elements;
+    function updateDirections() {
+        const origin = fields.start_location.value.trim();
+        const destination = fields.end_location.value.trim();
+        link.hidden = !origin || !destination;
+        if (link.hidden) {
+            link.removeAttribute('href');
+            return;
+        }
+        const query = new URLSearchParams({api: '1', origin, destination, travelmode: 'driving'});
+        link.href = 'https://www.google.com/maps/dir/?' + query;
+    }
+    fields.start_location.addEventListener('input', updateDirections);
+    fields.end_location.addEventListener('input', updateDirections);
+    updateDirections();
+});
+
 document.querySelectorAll('[data-copy-to-end-date]').forEach((startDate) => {
     const endDate = startDate.form.elements.namedItem('end_date');
     const feedback = document.createElement('p');

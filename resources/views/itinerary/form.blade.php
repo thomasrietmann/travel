@@ -3,7 +3,11 @@
 @section('content')
     @php
         $flight = $booking?->category === 'flight';
-        $name = $flight ? 'Teilstrecke' : 'Stopp';
+        $name = match ($stop->kind) {
+            'drive' => 'Autofahrt',
+            'activity' => 'Aktivität',
+            default => $flight ? 'Teilstrecke' : 'Stopp',
+        };
         $returnUrl = route('trips.show', [$trip, 'tag' => $stop->start_date?->toDateString()]).'#tagesplan';
         $inputClass = 'mt-1 block w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-700';
         $headings = match ($booking?->category) {
@@ -29,39 +33,45 @@
                 <input name="booking_id" type="hidden" value="{{ $booking->id }}">
             @endif
             @error('booking_id') <p role="alert" class="text-sm text-red-700">{{ $message }}</p> @enderror
-            <div>
-                <label for="title" class="text-sm font-medium">{{ $flight ? 'Flugnummer oder Bezeichnung' : 'Bezeichnung' }}</label>
-                <input id="title" name="title" required maxlength="255" value="{{ old('title', $stop->title) }}" class="{{ $inputClass }}">
-                @error('title') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-            </div>
+            @error('kind') <p role="alert" class="text-sm text-red-700">{{ $message }}</p> @enderror
+            @if (in_array($stop->kind, ['drive', 'activity'], true))
+                <input type="hidden" name="kind" value="{{ $stop->kind }}">
+                @include('itinerary.planning-fields')
+            @else
+                <div>
+                    <label for="title" class="text-sm font-medium">{{ $flight ? 'Flugnummer oder Bezeichnung' : 'Bezeichnung' }}</label>
+                    <input id="title" name="title" required maxlength="255" value="{{ old('title', $stop->title) }}" class="{{ $inputClass }}">
+                    @error('title') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                </div>
 
-            @foreach (['start' => $headings[0], 'end' => $headings[1]] as $prefix => $heading)
-                <fieldset class="min-w-0 border-t border-slate-200">
-                    <legend class="pr-3 font-semibold">{{ $heading }} @if ($prefix === 'end') <span class="text-xs font-normal text-slate-600">(optional)</span> @endif</legend>
-                    <div class="mt-3 grid gap-3 sm:grid-cols-2">
-                        <div>
-                            <label for="{{ $prefix }}_date" class="text-sm font-medium">Ortsdatum</label>
-                            <input type="date" id="{{ $prefix }}_date" name="{{ $prefix }}_date" @required($prefix === 'start') value="{{ old($prefix.'_date', $stop->{$prefix.'_date'}?->toDateString()) }}" class="{{ $inputClass }}">
-                            @error($prefix.'_date') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                @foreach (['start' => $headings[0], 'end' => $headings[1]] as $prefix => $heading)
+                    <fieldset class="min-w-0 border-t border-slate-200">
+                        <legend class="pr-3 font-semibold">{{ $heading }} @if ($prefix === 'end') <span class="text-xs font-normal text-slate-600">(optional)</span> @endif</legend>
+                        <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                            <div>
+                                <label for="{{ $prefix }}_date" class="text-sm font-medium">Ortsdatum</label>
+                                <input type="date" id="{{ $prefix }}_date" name="{{ $prefix }}_date" @required($prefix === 'start') value="{{ old($prefix.'_date', $stop->{$prefix.'_date'}?->toDateString()) }}" class="{{ $inputClass }}">
+                                @error($prefix.'_date') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label for="{{ $prefix }}_time" class="text-sm font-medium">Ortszeit</label>
+                                <input type="time" id="{{ $prefix }}_time" name="{{ $prefix }}_time" value="{{ old($prefix.'_time', substr((string) $stop->{$prefix.'_time'}, 0, 5)) }}" class="{{ $inputClass }}">
+                                @error($prefix.'_time') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label for="{{ $prefix }}_location" class="text-sm font-medium">{{ $flight ? 'Flughafen' : 'Ort oder Adresse' }}</label>
+                                <input id="{{ $prefix }}_location" name="{{ $prefix }}_location" maxlength="255" value="{{ old($prefix.'_location', $stop->{$prefix.'_location'}) }}" class="{{ $inputClass }}">
+                                @error($prefix.'_location') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label for="{{ $prefix }}_timezone" class="text-sm font-medium">Zeitzone</label>
+                                <input id="{{ $prefix }}_timezone" name="{{ $prefix }}_timezone" list="timezones" placeholder="z. B. Europe/Zurich" value="{{ old($prefix.'_timezone', $stop->{$prefix.'_timezone'}) }}" class="{{ $inputClass }}">
+                                @error($prefix.'_timezone') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+                            </div>
                         </div>
-                        <div>
-                            <label for="{{ $prefix }}_time" class="text-sm font-medium">Ortszeit</label>
-                            <input type="time" id="{{ $prefix }}_time" name="{{ $prefix }}_time" value="{{ old($prefix.'_time', substr((string) $stop->{$prefix.'_time'}, 0, 5)) }}" class="{{ $inputClass }}">
-                            @error($prefix.'_time') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-                        </div>
-                        <div>
-                            <label for="{{ $prefix }}_location" class="text-sm font-medium">{{ $flight ? 'Flughafen' : 'Ort oder Adresse' }}</label>
-                            <input id="{{ $prefix }}_location" name="{{ $prefix }}_location" maxlength="255" value="{{ old($prefix.'_location', $stop->{$prefix.'_location'}) }}" class="{{ $inputClass }}">
-                            @error($prefix.'_location') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-                        </div>
-                        <div>
-                            <label for="{{ $prefix }}_timezone" class="text-sm font-medium">Zeitzone</label>
-                            <input id="{{ $prefix }}_timezone" name="{{ $prefix }}_timezone" list="timezones" placeholder="z. B. Europe/Zurich" value="{{ old($prefix.'_timezone', $stop->{$prefix.'_timezone'}) }}" class="{{ $inputClass }}">
-                            @error($prefix.'_timezone') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-                        </div>
-                    </div>
-                </fieldset>
-            @endforeach
+                    </fieldset>
+                @endforeach
+            @endif
             <datalist id="timezones">
                 @foreach (\DateTimeZone::listIdentifiers() as $zone)
                     <option value="{{ $zone }}"></option>

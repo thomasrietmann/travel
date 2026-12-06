@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Booking;
 use App\Models\ItineraryStop;
 use App\Models\Trip;
+use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Collection;
@@ -37,8 +38,11 @@ class TripItinerary
             }
         }
 
+        $days = collect($events)->groupBy('date')->sortKeys()->map($this->sortDay(...));
+
         return [
-            'days' => collect($events)->groupBy('date')->sortKeys()->map($this->sortDay(...)),
+            'days' => $days,
+            'driveTotals' => $days->map($this->driveTotal(...)),
             'unplaced' => $unplaced,
             'hasFlights' => $flights->isNotEmpty(),
             'flightReferences' => $flights->whereNotNull('booking_reference')->countBy('booking_reference'),
@@ -75,15 +79,19 @@ class TripItinerary
             ...$base, 'date' => $start, 'time' => $this->clock($stop?->start_time),
             'zone' => $stop?->start_timezone, 'location' => $stop?->start_location,
         ];
+        if ($stop?->kind === 'drive') {
+            return [$this->driveEvent($stop, $startEvent)];
+        }
         $endEvent = [
             ...$base, 'date' => $end, 'time' => $this->clock($stop?->end_time),
             'zone' => $stop?->end_timezone, 'location' => $stop?->end_location,
         ];
+        $label = $booking?->category_label ?? ($stop?->kind === 'activity' ? 'Aktivität' : 'Stopp');
         [$begin, $finish, $startOrder, $endOrder] = match ($category) {
             'hotel' => ['Check-in', 'Check-out', 60, 10],
             'car', 'camper' => ['Abholung', 'Rückgabe', 40, 20],
             'flight' => ['Flug', 'Ankunft', 30, 30],
-            default => [$booking?->category_label ?? 'Stopp', 'Ende', 50, 50],
+            default => [$label, 'Ende', 50, 50],
         };
 
         $places = array_filter([$stop?->start_location, $stop?->end_location], fn ($place) => filled($place));
@@ -95,8 +103,8 @@ class TripItinerary
         }
         if ($start && $start === $end) {
             return [[
-                ...$startEvent, 'label' => $booking?->category_label ?? 'Stopp', 'order' => $startOrder,
-                'endClock' => $endEvent['time'], 'endZone' => $endEvent['zone'],
+                ...$startEvent, 'label' => $label, 'order' => $startOrder,
+                'endClock' => $endEvent['time'], 'endZone' => $stop?->kind === 'activity' ? $startEvent['zone'] : $endEvent['zone'],
             ]];
         }
 
@@ -109,6 +117,55 @@ class TripItinerary
         }
 
         return $events;
+    }
+
+    private function driveEvent(ItineraryStop $stop, array $event): array
+    {
+        $route = $stop->start_location.' → '.$stop->end_location;
+        $arrivalClock = null;
+        if ($event['time'] !== null && $stop->duration_minutes !== null) {
+            $departure = new DateTimeImmutable($event['date'].' '.$event['time'], new DateTimeZone($event['zone'] ?? 'UTC'));
+            $arrival = $departure->add(new DateInterval('PT'.$stop->duration_minutes.'M'));
+            $arrivalClock = $arrival->format($arrival->format('Y-m-d') === $event['date'] ? 'H:i' : 'd.m.Y H:i');
+        }
+
+        return [
+            ...$event, 'label' => 'Autofahrt', 'order' => 50,
+            'title' => $stop->title === 'Autofahrt' ? $route : $stop->title,
+            'location' => $stop->title === 'Autofahrt' ? null : $route,
+            'driveDetails' => $this->driveDetails($stop->distance_km, $stop->duration_minutes),
+            'endClock' => $arrivalClock,
+            'endZone' => $event['zone'],
+        ];
+    }
+
+    private function driveTotal(Collection $events): string
+    {
+        $drives = $events->pluck('stop')->where('kind', 'drive');
+        if ($drives->count() < 2) {
+            return '';
+        }
+
+        // Only total a measure when every drive on this day has an estimate for it.
+        return $this->driveDetails(
+            $drives->whereNull('distance_km')->isEmpty() ? $drives->sum('distance_km') : null,
+            $drives->whereNull('duration_minutes')->isEmpty() ? $drives->sum('duration_minutes') : null,
+        );
+    }
+
+    private function driveDetails(?float $km, ?int $minutes): string
+    {
+        $parts = [];
+        if ($km !== null) {
+            $parts[] = rtrim(rtrim(number_format($km, 2, ',', '’'), '0'), ',').' km';
+        }
+        if ($minutes !== null) {
+            $hours = intdiv($minutes, 60);
+            $remainder = $minutes % 60;
+            $parts[] = trim(($hours ? $hours.' Std. ' : '').($remainder ? $remainder.' Min.' : ''));
+        }
+
+        return implode(' · ', $parts);
     }
 
     private function clock(?string $time): ?string

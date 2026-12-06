@@ -2,7 +2,11 @@
     <header class="flex flex-wrap items-center justify-between gap-3 px-4 pb-4 pt-5 sm:px-6">
         <h2 id="plan-heading" class="text-xl font-semibold tracking-tight">Tagesplan</h2>
         @if ($canEdit)
-            <a href="{{ route('trips.stops.create', $trip) }}" class="rounded-md bg-slate-950 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Stopp hinzufügen</a>
+            <div class="flex flex-wrap items-center gap-2 text-sm font-medium">
+                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}" class="rounded-md bg-slate-950 px-3 py-2 text-white hover:bg-slate-800">Autofahrt planen</a>
+                <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Aktivität planen</a>
+                <a href="{{ route('trips.stops.create', $trip) }}" class="px-2 py-2 text-slate-700 hover:underline">Stopp hinzufügen</a>
+            </div>
         @endif
     </header>
 
@@ -29,6 +33,9 @@
                 <span class="min-w-0 flex-1">
                     <time datetime="{{ $date }}" class="block font-semibold text-slate-900">{{ $day->isoFormat('dddd, D. MMMM YYYY') }}</time>
                     <span class="day-preview mt-0.5 block text-xs text-slate-600">{{ $events->pluck('label')->unique()->implode(' · ') }}</span>
+                    @if ($plan['driveTotals'][$date] !== '')
+                        <span class="mt-0.5 block text-xs text-slate-600">Fahrten gesamt · {{ $plan['driveTotals'][$date] }}</span>
+                    @endif
                 </span>
                 <span class="shrink-0 text-xs text-slate-600">{{ $events->count() }} {{ $events->count() === 1 ? 'Eintrag' : 'Einträge' }}</span>
             </summary>
@@ -56,8 +63,14 @@
                                 @endif
                             </p>
                             @if ($event['location']) <p class="mt-0.5 text-slate-700">{{ $event['location'] }}</p> @endif
+                            @if (!empty($event['driveDetails']))
+                                <p class="mt-0.5 text-sm text-slate-700">{{ $event['driveDetails'] }}</p>
+                            @endif
                             @if ($event['endClock'])
-                                <p class="text-xs text-slate-600">{{ $booking?->category === 'flight' ? 'Ankunft' : 'Ende' }} {{ $event['endClock'] }} {{ $event['endZone'] }}</p>
+                                <p class="text-xs text-slate-600">{{ $stop?->kind === 'drive' ? 'Geplante Ankunft' : ($booking?->category === 'flight' ? 'Ankunft' : 'Ende') }} {{ $event['endClock'] }} {{ $event['endZone'] }}</p>
+                            @endif
+                            @if ($stop?->kind === 'activity' && filled($stop->notes))
+                                <p class="mt-0.5 whitespace-pre-line text-sm text-slate-700">{{ $stop->notes }}</p>
                             @endif
                             @if ($booking)
                                 @include('itinerary.booking-meta')
@@ -69,6 +82,9 @@
                         <div class="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 text-xs sm:col-start-3 sm:flex-col sm:items-end sm:text-sm">
                             @if ($canEdit && $stop)
                                 <a href="{{ route('trips.stops.edit', [$trip, $stop]) }}" class="py-1 font-medium text-slate-700 hover:underline">Bearbeiten</a>
+                                @if ($stop->kind === 'drive')
+                                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'return_from' => $stop->id]) }}" class="py-1 font-medium text-slate-700 hover:underline">Rückfahrt planen</a>
+                                @endif
                             @endif
                             @if ($canEdit && $booking && (! $stop || $booking->category === 'flight'))
                                 <a href="{{ route('trips.stops.create', [$trip, 'booking' => $booking->id]) }}" class="py-1 font-medium text-slate-700 hover:underline">{{ $stop ? 'Weitere Teilstrecke' : 'Zeit und Ort ergänzen' }}</a>
@@ -77,6 +93,12 @@
                     </li>
                 @endforeach
             </ol>
+            @if ($canEdit && ! $flightsOnly)
+                <div class="flex flex-wrap gap-x-4 px-4 pb-3 text-xs font-medium text-slate-700 sm:px-6">
+                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}" class="py-1 hover:underline">Autofahrt an diesem Tag planen</a>
+                    <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}" class="py-1 hover:underline">Aktivität an diesem Tag planen</a>
+                </div>
+            @endif
         </details>
     @endforeach
 

@@ -7,15 +7,19 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ItineraryStop extends Model
 {
+    public const KINDS = ['stop', 'drive', 'activity'];
+
+    protected $attributes = ['kind' => 'stop'];
+
     protected $fillable = [
-        'booking_id', 'title',
+        'booking_id', 'title', 'kind', 'distance_km', 'duration_minutes', 'notes',
         'start_date', 'start_time', 'start_location', 'start_timezone',
         'end_date', 'end_time', 'end_location', 'end_timezone',
     ];
 
     protected function casts(): array
     {
-        return ['start_date' => 'date', 'end_date' => 'date'];
+        return ['start_date' => 'date', 'end_date' => 'date', 'distance_km' => 'decimal:2', 'duration_minutes' => 'integer'];
     }
 
     public function trip(): BelongsTo

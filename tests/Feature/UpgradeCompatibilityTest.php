@@ -67,6 +67,27 @@ class UpgradeCompatibilityTest extends TestCase
         $this->get('/dashboard')->assertRedirect('/admin');
     }
 
+    public function test_planning_migration_preserves_existing_itinerary_stops(): void
+    {
+        $migration = '2026_12_06_000001_add_planning_fields_to_itinerary_stops';
+        $this->artisan('migrate:rollback', ['--path' => ['database/migrations/'.$migration.'.php'], '--force' => true])->assertSuccessful();
+        $trip = Trip::factory()->create();
+        $booking = Booking::factory()->for($trip)->create();
+        $stop = [
+            'trip_id' => $trip->id, 'booking_id' => $booking->id, 'title' => 'Ankunft am Flughafen',
+            'start_location' => 'Zürich', 'start_date' => '2027-06-08',
+        ];
+        DB::table('itinerary_stops')->insert($stop);
+
+        $upgrade = app(ReleaseUpgrade::class);
+        $this->assertSame([$migration], $upgrade->plan());
+        $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+        $this->assertSame([], $upgrade->plan());
+        $this->assertDatabaseHas('itinerary_stops', [
+            ...$stop, 'kind' => 'stop', 'distance_km' => null, 'duration_minutes' => null, 'notes' => null,
+        ]);
+    }
+
     public function test_shared_users_can_edit_but_only_owners_can_delete_or_manage_shares(): void
     {
         $trip = Trip::factory()->create();
