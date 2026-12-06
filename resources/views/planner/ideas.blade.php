@@ -40,7 +40,26 @@
                     @csrf
                     <input type="hidden" name="day" value="{{ $draft['day'] ?? '' }}">
                     <input type="hidden" name="draft_id" value="{{ $draft['id'] }}">
-                    <button type="submit" @disabled($draft['stale'] || $accepted) class="planner-secondary">{{ $accepted ? 'Im Tagesplan übernommen' : ($idea['category'] === 'drive' ? 'Fahrt im Tagesplan erstellen' : 'In den Tagesplan übernehmen') }}</button>
+                    @if ($idea['category'] === 'drive' && ! $accepted && ! $draft['stale'])
+                        <label class="mb-3 block text-sm font-medium">Abfahrt (Ortszeit)
+                            <input type="time" name="start_time" class="ml-2" value="{{ $idea['start_time'] ?? '' }}">
+                        </label>
+                    @elseif ($idea['category'] === 'drive' && ! empty($idea['start_time']))
+                        <p class="mb-2 text-sm">Abfahrt · {{ substr($idea['start_time'], 0, 5) }} Uhr</p>
+                    @endif
+                    @if ($idea['category'] === 'drive' && empty($idea['route']) && ! empty($draft['routing']) && ! $accepted && ! $draft['stale'])
+                        <details class="mb-3">
+                            <summary class="planner-link cursor-pointer">Route mit genauer Adresse berechnen</summary>
+                            <label class="mt-2 block text-sm">Startadresse<input class="block w-full" name="from_location" maxlength="255" value="{{ old('from_location', $idea['from_location']) }}"></label>
+                            <label class="mt-2 block text-sm">Zieladresse<input class="block w-full" name="to_location" maxlength="255" value="{{ old('to_location', $idea['to_location']) }}"></label>
+                            <p class="my-2 text-xs">openrouteservice erhält diese beiden Adressen.</p>
+                            <button class="planner-primary" name="measure_drive" value="1">Route berechnen und Fahrt übernehmen</button>
+                        </details>
+                    @endif
+                    <button type="submit" @disabled($draft['stale'] || $accepted) class="planner-secondary">{{ $accepted ? 'Im Tagesplan übernommen' : ($idea['category'] === 'drive' ? (empty($idea['route']) && ! empty($draft['routing']) ? 'Fahrt ohne Fahrdaten übernehmen' : 'Fahrt im Tagesplan erstellen') : 'In den Tagesplan übernehmen') }}</button>
+                    @if ($accepted && $idea['category'] === 'drive' && isset($draft['stop_ids'][$index]) && $trip->stops->contains('id', $draft['stop_ids'][$index]))
+                        <a class="planner-link ml-2 text-sm" href="{{ route('trips.stops.edit', [$trip, $draft['stop_ids'][$index]]) }}">Fahrtdaten bearbeiten</a>
+                    @endif
                     @if ($accepted)
                         <a class="planner-link ml-2 text-sm" href="{{ route('trips.show', [$trip, 'tag' => $idea['date']]) }}#tag-{{ $idea['date'] }}">Tag ansehen</a>
                     @endif

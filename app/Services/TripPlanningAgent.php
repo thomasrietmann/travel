@@ -43,6 +43,13 @@ class TripPlanningAgent
         Arbeite auf dem ursprünglichen Wunsch weiter. previous_suggestions enthält die zuletzt gezeigten Vorschläge
         in Anzeigereihenfolge. Die jüngste Präzisierung hat Vorrang. Frage Beantwortetes nicht erneut.
         Verwende für Fahrten eindeutige Start- und Zieladressen mit Ort, soweit bekannt. Frage bei unklaren Orten nach.
+        Trage die gewünschte lokale Abfahrtszeit einer Fahrt als start_time (HH:MM) ein. Fehlt eine
+        belastbare Abfahrt, setze null. Unterscheide Abfahrt, Ankunft und Abflug. Prüfe beim Flughafentransfer
+        das Flugsegment und die Unterkunft der vorherigen Nacht. Ein Hotel am Abend kann in einer anderen Stadt liegen.
+        Nenne vorgeschlagene Taxis als Vorschlag. Behaupte eine Vorbestellung nur bei einer vorhandenen Buchung.
+        Verwende für das Routing die Adresse oder den Ortsnamen mit Stadt. Hinweise wie Haupteingang oder
+        Abflugebene gehören in die Beschreibung. Bei route=null versuche eine präzisere belegte Adresse
+        oder frage nach dem fehlenden Ort.
         Verwende Fahrzeit und Kilometer nur aus check_plan und nur für die identische Fahrtrichtung und Strecke.
         Konzentriere dich auf den gewählten Schwerpunkt. Bei Familienferien plane kurze Wege, Pausen und passende
         Essenszeiten. Bei Achterbahnreisen beachte Parktage, Eintrittsfenster und Transfers. Bei einer Tagesreise
@@ -97,7 +104,7 @@ class TripPlanningAgent
         $data['previous_suggestions'] = [];
         foreach ($previousIdeas as $idea) {
             $data['previous_suggestions'][] = [
-                ...Arr::only($idea, ['category', 'date', 'title', 'from_location', 'to_location', 'description']),
+                ...Arr::only($idea, ['category', 'date', 'title', 'from_location', 'to_location', 'start_time', 'description']),
                 'source_ids' => array_values(array_intersect_key($sourceIds, array_flip(array_column($idea['sources'], 'url')))),
             ];
         }
@@ -107,6 +114,7 @@ class TripPlanningAgent
             'category' => ['type' => 'string', 'enum' => self::CATEGORIES],
             'date' => ['type' => ['string', 'null'], 'description' => 'Lokaler Reisetag YYYY-MM-DD oder null.'],
             'title' => ['type' => 'string'],
+            'start_time' => ['type' => ['string', 'null'], 'description' => 'Lokale Abfahrt HH:MM bei Fahrten, sonst null.'],
             'from_location' => ['type' => ['string', 'null']],
             'to_location' => ['type' => ['string', 'null']],
         ];
@@ -234,7 +242,7 @@ class TripPlanningAgent
 
     private function validatePlan(array $plan, array $brief, bool $final): void
     {
-        $fields = 'category,date,title,from_location,to_location'.($final ? ',description,source_ids' : '');
+        $fields = 'category,date,title,from_location,to_location,start_time'.($final ? ',description,source_ids' : '');
         $dateRules = ['present', 'nullable', 'date_format:Y-m-d'];
         if ($final && filled($brief['start_date'] ?? null)) {
             $dateRules[] = 'after_or_equal:'.$brief['start_date'];
@@ -248,6 +256,7 @@ class TripPlanningAgent
             'suggestions.*' => ['required', 'array:'.$fields],
             'suggestions.*.category' => ['required', 'string', Rule::in(self::CATEGORIES)],
             'suggestions.*.title' => ['required', 'string', 'max:255'],
+            'suggestions.*.start_time' => ['nullable', 'date_format:H:i'],
             'suggestions.*.date' => $dateRules,
             'suggestions.*.from_location' => ['present', 'nullable', 'required_if:suggestions.*.category,drive', 'string', 'max:255'],
             'suggestions.*.to_location' => ['present', 'nullable', 'required_if:suggestions.*.category,drive', 'string', 'max:255'],

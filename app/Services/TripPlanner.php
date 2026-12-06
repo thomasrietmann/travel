@@ -64,7 +64,7 @@ class TripPlanner
         $brief = $this->brief($context, $settings);
         if ($replyTo !== null) {
             $brief['previous_suggestions'] = array_values(array_map(fn ($idea) => Arr::only($idea, [
-                'category', 'title', 'date', 'from_location', 'to_location', 'description', 'sources',
+                'category', 'title', 'date', 'from_location', 'to_location', 'start_time', 'description', 'sources',
             ]), $previous['suggestions']));
         }
         $transferConflicts = [];
@@ -169,9 +169,22 @@ class TripPlanner
         ];
     }
 
-    public function apply(Trip $trip, User $user, int $draftId, int $index): string
+    public function apply(Trip $trip, User $user, int $draftId, int $index, array $input = []): string
     {
-        return DB::transaction(function () use ($trip, $user, $draftId, $index) {
+        $measured = null;
+        if (! empty($input['measure_drive'])) {
+            $draft = TripPlanningDraft::forPlanner($trip, $user->id)->findOrFail($draftId);
+            $idea = $draft->content['suggestions'][$index] ?? null;
+            abort_unless(($idea['category'] ?? null) === 'drive', 422);
+            if (! in_array($index, $draft->content['accepted'], true)) {
+                $measured = (new DriveRouting)->measure($input['from_location'], $input['to_location']);
+                if (! $measured) {
+                    return 'Die Route ist weiterhin offen. Prüfe Strasse, Hausnummer und Ort für Start und Ziel.';
+                }
+            }
+        }
+
+        return DB::transaction(function () use ($trip, $user, $draftId, $index, $input, $measured) {
             $context = $this->context->forTrip($trip, lock: true);
             Gate::forUser($user)->authorize('update', $trip->fresh());
             $draft = TripPlanningDraft::forPlanner($trip, $user->id)->lockForUpdate()->findOrFail($draftId);
@@ -184,6 +197,15 @@ class TripPlanner
             if ($draft->fingerprint !== TripPlanningDraft::fingerprint($context)) {
                 return 'Die Reisedaten haben sich geändert. Erstelle neue Vorschläge für den aktuellen Tagesplan.';
             }
+            if ($measured) {
+                $idea['from_location'] = $input['from_location'];
+                $idea['to_location'] = $input['to_location'];
+                $idea['route'] = $measured;
+                $idea['route']['window'] = $this->constraints->transferWindow($context['stops'], $idea, $measured['duration_minutes']);
+                if (($idea['route']['window']['fits'] ?? true) === false) {
+                    return $this->transferConflict($idea, $measured);
+                }
+            }
             if ($idea['date'] === null || $this->reviewIdea($context, $idea) === null) {
                 return 'Der Vorschlag lässt sich mit den aktuellen Fixpunkten keinem Reisetag zuordnen.';
             }
@@ -195,6 +217,7 @@ class TripPlanner
                 'kind' => $kind, 'title' => $idea['title'], 'start_date' => $idea['date'],
                 'start_location' => $kind === 'activity' ? ($idea['to_location'] ?? $idea['from_location']) : $idea['from_location'],
                 'end_location' => $kind === 'activity' ? null : $idea['to_location'],
+                'start_time' => $kind === 'drive' ? (array_key_exists('start_time', $input) ? $input['start_time'] : ($idea['start_time'] ?? null)) : null,
                 'notes' => $idea['description'],
                 'distance_km' => $kind === 'drive' ? ($idea['route']['distance_km'] ?? null) : null,
                 'duration_minutes' => $kind === 'drive' ? ($idea['route']['duration_minutes'] ?? null) : null,
@@ -210,6 +233,11 @@ class TripPlanner
             // Keep the other choices usable after this user's own confirmed addition.
             $context = $this->context->forTrip($trip, lock: true);
             $content['accepted'][] = $index;
+            $content['suggestions'][$index] = $idea;
+            $content['stop_ids'][$index] = $stop->id;
+            if ($kind === 'drive') {
+                $content['suggestions'][$index]['start_time'] = $stop->start_time;
+            }
             foreach ($content['suggestions'] as $key => $suggestion) {
                 if (! in_array($key, $content['accepted'], true)) {
                     $reviewed = $this->reviewIdea($context, $suggestion);

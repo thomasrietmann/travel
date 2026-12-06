@@ -288,19 +288,20 @@ class TripPlannerTest extends TestCase
             $this->assertSame(22, $checks[0]['route']['duration_minutes']);
 
             return ['questions' => [], 'suggestions' => [
-                $this->plan(self::DRIVE)['suggestions'][0], $this->plan($otherDay)['suggestions'][0],
+                $this->plan([...self::DRIVE, 'start_time' => '06:00'])['suggestions'][0], $this->plan($otherDay)['suggestions'][0],
             ]];
         });
         $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
         $draft = TripPlanningDraft::sole();
         $this->assertCount(1, $draft->content['suggestions']);
-        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSeeText('22 Min.')->assertSeeText('Fahrt im Tagesplan erstellen');
+        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSee('value="06:00"', false)->assertSeeText('22 Min.')->assertSeeText('Fahrt im Tagesplan erstellen');
         $this->assertDatabaseEmpty('itinerary_stops');
         foreach ([1, 2] as $attempt) {
             $this->post(route('trips.planner.apply', [$trip, 0]), ['draft_id' => $draft->id])->assertRedirect();
         }
         $drive = $trip->stops()->sole();
         $this->assertSame(self::DAY, $drive->start_date->toDateString());
+        $this->assertSame('06:00', substr($drive->start_time, 0, 5));
         $this->assertSame('12.35', $drive->distance_km);
         $this->assertSame(22, $drive->duration_minutes);
         Http::assertSentCount(3);
@@ -340,6 +341,29 @@ class TripPlannerTest extends TestCase
         $this->generate($trip, $settings)->assertSessionHasNoErrors();
         $this->get($url)->assertOk()->assertSeeText('Fahrt von ca. 50 Min.')->assertDontSeeText('Fahrt im Tagesplan erstellen');
         $this->assertSame(2, $trip->stops()->count());
+    }
+
+    public function test_corrected_drive_addresses_and_departure_are_saved_with_verified_metrics(): void
+    {
+        $trip = $this->trip();
+        config(['ai.routing_key' => 'test-key']);
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturn($this->plan(self::DRIVE));
+        $point = fn ($lon) => ['features' => [['properties' => ['confidence' => 1, 'label' => 'Testort'], 'geometry' => ['coordinates' => [$lon, 47]]]]];
+        Http::fake([
+            'https://api.heigit.org/pelias/*' => Http::sequence()->push(['features' => []])->push($point(8))->push($point(9)),
+            'https://api.heigit.org/openrouteservice/*' => Http::response(['routes' => [['summary' => ['distance' => 13000, 'duration' => 1200]]]]),
+        ]);
+        $this->actingAs($trip->user)->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
+        $this->post(route('trips.planner.apply', [$trip, 0]), [
+            'draft_id' => TripPlanningDraft::sole()->id, 'start_time' => '06:00', 'measure_drive' => 1,
+            'from_location' => 'Hotelstrasse 1', 'to_location' => 'Flughafenstrasse 2',
+        ])->assertSessionHasNoErrors();
+        $drive = $trip->stops()->sole();
+        $this->assertSame('06:00', substr($drive->start_time, 0, 5));
+        $this->assertSame('Hotelstrasse 1', $drive->start_location);
+        $this->assertSame('Flughafenstrasse 2', $drive->end_location);
+        $this->assertSame('13.00', $drive->distance_km);
+        $this->assertSame(20, $drive->duration_minutes);
     }
 
     public function test_outside_days_are_rejected_and_ambiguous_routes_have_no_invented_values(): void

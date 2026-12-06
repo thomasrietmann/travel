@@ -12,7 +12,9 @@ class DriveRouting
 
     private array $routes = [];
 
-    private ?float $deadline = null;
+    private float $remainingSeconds = 20;
+
+    private float $deadline;
 
     /** Per planning run: look up a directed route once, including unsuccessful lookups. */
     public function measure(string $from, string $to): ?array
@@ -21,10 +23,10 @@ class DriveRouting
         if (array_key_exists($key, $this->routes)) {
             return $this->routes[$key];
         }
-        $this->deadline ??= microtime(true) + 20;
-        if (count($this->routes) >= 8 || ! filled(config('ai.routing_key'))) {
+        if (count($this->routes) >= 8 || $this->remainingSeconds <= 0 || ! filled(config('ai.routing_key'))) {
             return null;
         }
+        $this->deadline = microtime(true) + $this->remainingSeconds;
         $this->routes[$key] = null;
         try {
             $origin = $this->place($from);
@@ -47,6 +49,8 @@ class DriveRouting
             ];
         } catch (ConnectionException) {
             return null;
+        } finally {
+            $this->remainingSeconds = $this->deadline - microtime(true);
         }
     }
 

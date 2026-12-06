@@ -88,9 +88,13 @@ class TripPlannerController extends Controller
         $this->authorize('update', $trip);
         $input = $request->validate([
             'draft_id' => ['required', 'integer', 'min:1'],
+            'start_time' => ['nullable', 'date_format:H:i'],
+            'measure_drive' => ['sometimes', 'accepted'],
+            'from_location' => ['required_with:measure_drive', 'nullable', 'string', 'max:255'],
+            'to_location' => ['required_with:measure_drive', 'nullable', 'string', 'max:255'],
             'day' => TripPlanner::dayRules($trip->planningDates()),
         ]);
-        $message = $planner->apply($trip, $request->user(), $request->integer('draft_id'), $index);
+        $message = $planner->apply($trip, $request->user(), $request->integer('draft_id'), $index, $input);
 
         return redirect()->route('trips.planner.show', [$trip, 'day' => $input['day'] ?? null])->withFragment('vorschlaege')->with('status', $message);
     }
