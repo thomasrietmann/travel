@@ -9,12 +9,12 @@ use DateTimeZone;
 
 class TripPlanningConstraints
 {
-    public function review(array $context, array $result): array
+    public function review(array $context, array $result, ?string $day = null): array
     {
         $questions = $result['questions'];
         $facts = $this->facts($context);
         foreach ($facts as $fact) {
-            if ($question = $this->dateQuestion($fact)) {
+            if ((! $day || $this->relevant($fact, $day)) && ($question = $this->dateQuestion($fact))) {
                 $questions[] = $question;
             }
         }
@@ -22,7 +22,7 @@ class TripPlanningConstraints
         $trip = $context['trip'];
         $start = $trip['start_date'];
         $end = $trip['end_date'];
-        if ($trip['type'] === 'daytrip' && $start !== $end) {
+        if (! $day && $trip['type'] === 'daytrip' && $start !== $end) {
             $questions[] = 'Du hast einen Tagestrip mit mehreren Reisetagen erfasst. Für welchen Tag möchtest du planen?';
         }
         $suggestions = [];

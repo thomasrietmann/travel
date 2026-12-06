@@ -1,3 +1,6 @@
+@php
+    $range = $trip->planningDates();
+@endphp
 <section id="tagesplan" aria-labelledby="plan-heading" class="mb-8 scroll-mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
     <header class="flex flex-wrap items-center justify-between gap-3 px-4 pb-4 pt-5 sm:px-6">
         <h2 id="plan-heading" class="text-xl font-semibold tracking-tight">Tagesplan</h2>
@@ -124,6 +127,9 @@
             </ol>
             @if ($canEdit && ! $flightsOnly)
                 <div class="flex flex-wrap gap-x-4 px-4 pb-3 text-xs font-medium text-slate-700 sm:px-6">
+                    @if ((! $range['start_date'] || $date >= $range['start_date']) && (! $range['end_date'] || $date <= $range['end_date']))
+                        <a href="{{ route('trips.planner.show', [$trip, 'day' => $date]) }}" class="py-1 hover:underline">Tag mit KI planen</a>
+                    @endif
                     <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $date]) }}" class="py-1 hover:underline">Autofahrt an diesem Tag planen</a>
                     <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $date]) }}" class="py-1 hover:underline">Aktivität an diesem Tag planen</a>
                 </div>

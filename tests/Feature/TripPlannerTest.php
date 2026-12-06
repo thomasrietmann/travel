@@ -266,6 +266,67 @@ class TripPlannerTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_day_planning_checks_the_route_and_creates_one_drive_with_measured_values(): void
+    {
+        config(['ai.routing_key' => 'routing-test-key']);
+        $trip = $this->trip();
+        $trip->bookings()->create(['title' => 'Hotel am See', 'category' => 'hotel', 'start_date' => '2027-05-07', 'end_date' => '2027-05-09']);
+        $this->actingAs($trip->user)->get(route('trips.planner.show', [$trip, 'day' => self::DAY]))
+            ->assertOk()->assertSee('name="day" value="'.self::DAY.'"', false);
+        $place = fn ($name, $coords) => ['features' => [[
+            'geometry' => ['coordinates' => $coords], 'properties' => ['label' => $name, 'confidence' => 1.0],
+        ]]];
+        Http::fake([
+            'https://api.heigit.org/pelias/v1/search*' => Http::sequence()
+                ->push($place('See Hotel, Luzern', [8.3, 47.0]))->push($place('Park West, Luzern', [8.4, 47.1])),
+            'https://api.heigit.org/openrouteservice/v2/directions/driving-car/json' => Http::response([
+                'routes' => [['summary' => ['distance' => 12345, 'duration' => 1261]]],
+            ]),
+        ]);
+        $otherDay = [...self::DRIVE, 'date' => '2027-05-09'];
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturnUsing(function ($brief, $research, $user, $check) use ($otherDay) {
+            $this->assertSame(self::DAY, $brief['planning_day']);
+            $this->assertSame('2027-05-07', $brief['bookings'][0]['start_date']);
+            $checks = $check([self::DRIVE, $otherDay])['checks'];
+            $this->assertSame([true, false], array_column($checks, 'fits'));
+            $this->assertSame(22, $checks[0]['route']['duration_minutes']);
+
+            return ['questions' => [], 'suggestions' => [
+                $this->plan(self::DRIVE)['suggestions'][0], $this->plan($otherDay)['suggestions'][0],
+            ]];
+        });
+        $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
+        $draft = TripPlanningDraft::sole();
+        $this->assertCount(1, $draft->content['suggestions']);
+        $this->get(route('trips.planner.show', $trip))->assertOk()->assertSeeText('22 Min.')->assertSeeText('Fahrt im Tagesplan erstellen');
+        $this->assertDatabaseEmpty('itinerary_stops');
+        foreach ([1, 2] as $attempt) {
+            $this->post(route('trips.planner.apply', [$trip, 0]), ['draft_id' => $draft->id])->assertRedirect();
+        }
+        $drive = $trip->stops()->sole();
+        $this->assertSame(self::DAY, $drive->start_date->toDateString());
+        $this->assertSame('12.35', $drive->distance_km);
+        $this->assertSame(22, $drive->duration_minutes);
+        Http::assertSentCount(3);
+    }
+
+    public function test_outside_days_are_rejected_and_ambiguous_routes_have_no_invented_values(): void
+    {
+        $trip = $this->trip();
+        $this->actingAs($trip->user)->generate($trip, ['day' => '2027-05-10', 'focus' => 'drive'])->assertSessionHasErrors('day');
+        config(['ai.routing_key' => 'test-key']);
+        $this->mock(TripPlanningAgent::class)->shouldReceive('generate')->once()->andReturn($this->plan(self::DRIVE));
+        $candidate = ['properties' => ['confidence' => 1, 'label' => 'Hotel'], 'geometry' => ['coordinates' => [8, 47]]];
+        Http::fake(['https://api.heigit.org/pelias/v1/search*' => Http::response(['features' => [$candidate, $candidate]])]);
+        $this->generate($trip, ['day' => self::DAY, 'focus' => 'drive', 'routing' => 1])->assertRedirect();
+        $draft = TripPlanningDraft::sole();
+        $this->assertNull($draft->content['suggestions'][0]['route']);
+        $this->post(route('trips.planner.apply', [$trip, 0]), ['draft_id' => $draft->id])->assertRedirect();
+        $this->assertNull($trip->stops()->sole()->distance_km);
+        $this->assertNull($trip->stops()->sole()->duration_minutes);
+        Http::assertSentCount(1);
+    }
+
     private function generate(Trip $trip, array $settings): TestResponse
     {
         $context = app(TripPlanningContext::class)->forTrip($trip);

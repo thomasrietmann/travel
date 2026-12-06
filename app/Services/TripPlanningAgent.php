@@ -25,6 +25,10 @@ class TripPlanningAgent
         (beginnend bei 0). Ein Stopp mit planning_category ist eine übernommene Idee ohne Reservierung.
         Berücksichtige alle Flugsegmente mit lokalen Zeiten und Zeitzonen, Umstiege,
         Mietwagenübernahme/-rückgabe, Hotelnächte, Eintritte, Wege und Puffer. Fülle nur sinnvolle Lücken.
+        Ist planning_day gesetzt, plane ausschliesslich diesen Ortskalendertag. Beachte auch Hotelnächte,
+        Ankünfte und Rückreisen an angrenzenden Tagen. Stelle offene Fragen gezielt zu diesem Tag.
+        Verwende für Fahrten eindeutige Start- und Zieladressen mit Ort, soweit bekannt. Frage bei unklaren Orten nach.
+        Verwende Fahrzeit und Kilometer nur aus check_plan und nur für die identische Fahrtrichtung und Strecke.
         Konzentriere dich auf den gewählten Schwerpunkt. Bei Familienferien plane kurze Wege, Pausen und passende
         Essenszeiten. Bei Achterbahnreisen beachte Parktage, Eintrittsfenster und Transfers. Bei einer Tagesreise
         plane Hinweg und Rückkehr am selben Tag. Empfehle bei Tagesreisen eine Übernachtung nur auf ausdrücklichen Wunsch.
@@ -46,7 +50,7 @@ class TripPlanningAgent
             throw new RuntimeException('Für die KI-Reiseplanung fehlt der OpenAI-API-Schlüssel.');
         }
 
-        $data = Arr::only($brief, ['destination', 'start_date', 'end_date', 'type', 'focus', 'wishes']);
+        $data = Arr::only($brief, ['destination', 'start_date', 'end_date', 'planning_day', 'type', 'focus', 'wishes']);
         $data['bookings'] = array_map(fn (array $booking) => Arr::only($booking, [
             'category', 'booking_status', 'title', 'start_date', 'end_date',
         ]), $brief['bookings'] ?? []);
@@ -59,7 +63,9 @@ class TripPlanningAgent
         $input = [['role' => 'user', 'content' => $this->json(['reiseauftrag' => $data, 'recherche' => $researchData])]];
         $fields = [
             'category' => ['type' => 'string', 'enum' => self::CATEGORIES],
-            'date' => ['type' => ['string', 'null'], 'description' => 'Lokaler Reisetag YYYY-MM-DD oder null.'],
+            'date' => ! empty($data['planning_day'])
+                ? ['type' => 'string', 'enum' => [$data['planning_day']]]
+                : ['type' => ['string', 'null'], 'description' => 'Lokaler Reisetag YYYY-MM-DD oder null.'],
             'title' => ['type' => 'string'],
             'from_location' => ['type' => ['string', 'null']],
             'to_location' => ['type' => ['string', 'null']],
@@ -84,14 +90,18 @@ class TripPlanningAgent
         $args = $this->decode($call['arguments'] ?? null);
         $this->validatePlan($args, $data, final: false);
         $checks = $checkPlan($args['suggestions']);
-        // The tool reports local fit only. Local notes or internal diagnostics are never replayed.
+        // Only return the fit decision and measured values for this candidate.
         $results = [];
         foreach ($args['suggestions'] as $index => $suggestion) {
             $check = $checks['checks'][$index] ?? [];
             if (($check['index'] ?? null) !== $index || ! is_bool($check['fits'] ?? null)) {
                 throw new RuntimeException('Die lokale Planprüfung konnte nicht abgeschlossen werden.');
             }
-            $results[] = ['index' => $index, 'fits' => $check['fits']];
+            $result = ['index' => $index, 'fits' => $check['fits']];
+            if (array_key_exists('route', $check)) {
+                $result['route'] = $check['route'] ? Arr::only($check['route'], ['distance_km', 'duration_minutes']) : null;
+            }
+            $results[] = $result;
         }
 
         $fields['description'] = ['type' => 'string'];

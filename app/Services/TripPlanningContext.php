@@ -20,14 +20,8 @@ class TripPlanningContext
             'end_date', 'end_time', 'end_timezone', 'end_location', 'distance_km', 'duration_minutes', 'notes',
         ])->filter(fn ($stop) => $stop->booking_id === null || $bookings->has($stop->booking_id));
 
-        $tripFields = $this->localFields($trip);
-        if ($tripFields['type'] === 'daytrip') {
-            $tripFields['start_date'] ??= $tripFields['end_date'];
-            $tripFields['end_date'] ??= $tripFields['start_date'];
-        }
-
         return [
-            'trip' => $tripFields,
+            'trip' => [...$this->localFields($trip), ...$trip->planningDates()],
             'bookings' => $bookings->values()->map($this->localFields(...))->all(),
             'stops' => $stops->values()->map($this->localFields(...))->all(),
         ];

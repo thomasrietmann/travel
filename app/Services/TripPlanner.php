@@ -33,8 +33,10 @@ class TripPlanner
         if ($context === null) {
             return false;
         }
+        $day = $settings['day'] ?? null;
+        $routing = ! empty($settings['routing']) ? new DriveRouting : null;
         $brief = $this->brief($context, $settings);
-        $result = $agent->generate($brief, $settings['research'], $user->id, function (array $ideas) use ($context) {
+        $result = $agent->generate($brief, $settings['research'], $user->id, function (array $ideas) use ($context, $day, $routing) {
             foreach ($ideas as $index => $idea) {
                 $ideas[$index]['candidate_index'] = $index;
             }
@@ -42,12 +44,27 @@ class TripPlanner
             $accepted = array_column($review['suggestions'], 'candidate_index');
             $checks = [];
             foreach (array_keys($ideas) as $index) {
-                $checks[] = ['index' => $index, 'fits' => in_array($index, $accepted, true)];
+                $idea = $ideas[$index];
+                $fits = in_array($index, $accepted, true) && (! $day || $idea['date'] === $day);
+                $check = ['index' => $index, 'fits' => $fits];
+                if ($fits && $routing && $idea['category'] === 'drive') {
+                    $check['route'] = $routing->measure($idea['from_location'], $idea['to_location']);
+                }
+                $checks[] = $check;
             }
 
             return ['checks' => $checks];
         });
-        $reviewed = $this->constraints->review($context, $result);
+        if ($day) {
+            $result['suggestions'] = array_values(array_filter($result['suggestions'], fn ($idea) => $idea['date'] === $day));
+        }
+        $reviewed = $this->constraints->review($context, $result, $day);
+        foreach ($reviewed['suggestions'] as &$idea) {
+            if ($routing && $idea['category'] === 'drive') {
+                $idea['route'] = $routing->measure($idea['from_location'], $idea['to_location']);
+            }
+        }
+        unset($idea);
 
         DB::transaction(function () use ($trip, $user, $context, $settings, $reviewed) {
             $trip = Trip::query()->lockForUpdate()->findOrFail($trip->id);
@@ -83,6 +100,7 @@ class TripPlanner
 
         return [
             'destination' => $settings['destination'], 'type' => Trip::TYPE_LABELS[$trip['type']] ?? 'Sonstiges',
+            'planning_day' => $settings['day'] ?? null,
             'start_date' => $trip['start_date'], 'end_date' => $trip['end_date'],
             'focus' => self::FOCUS_OPTIONS[$settings['focus']], 'wishes' => $settings['wishes'],
             'bookings' => $bookings->map(fn ($booking) => Arr::only($booking, ['category', 'booking_status', 'title', 'start_date', 'end_date']))->values()->all(),
@@ -117,9 +135,15 @@ class TripPlanner
                 'start_location' => $kind === 'activity' ? ($idea['to_location'] ?? $idea['from_location']) : $idea['from_location'],
                 'end_location' => $kind === 'activity' ? null : $idea['to_location'],
                 'notes' => $idea['description'],
+                'distance_km' => $kind === 'drive' ? ($idea['route']['distance_km'] ?? null) : null,
+                'duration_minutes' => $kind === 'drive' ? ($idea['route']['duration_minutes'] ?? null) : null,
             ]);
             $stop->planning_category = $idea['category'];
-            $stop->planning_sources = $idea['sources'];
+            $sources = $idea['sources'];
+            if ($kind === 'drive' && isset($idea['route'])) {
+                $sources[] = ['title' => 'Fahrdaten © openrouteservice.org by HeiGIT · © OpenStreetMap contributors', 'url' => 'https://openrouteservice.org/'];
+            }
+            $stop->planning_sources = $sources;
             $stop->save();
 
             // Keep the other choices usable after this user's own confirmed addition.

@@ -117,6 +117,18 @@ class Trip extends Model
         return $this->isOwnedBy($user) || $this->isSharedWith($user);
     }
 
+    public function planningDates(): array
+    {
+        $start = $this->start_date?->toDateString();
+        $end = $this->end_date?->toDateString();
+        if ($this->type === 'daytrip') {
+            $start ??= $end;
+            $end ??= $start;
+        }
+
+        return ['start_date' => $start, 'end_date' => $end];
+    }
+
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class);

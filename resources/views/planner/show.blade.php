@@ -45,6 +45,13 @@
                         </dd></div>
                     </dl>
                     <div>
+                        <label for="day" class="block text-sm font-medium">Einzelnen Reisetag planen</label>
+                        <input type="date" id="day" name="day" value="{{ old('day', $selectedDay ?? $draft['day'] ?? '') }}"
+                               min="{{ $context['trip']['start_date'] }}" max="{{ $context['trip']['end_date'] }}"
+                               class="mt-1 rounded-md border border-slate-300 px-3 py-2 text-sm">
+                        <p class="mt-1 text-xs text-slate-600">Leer lassen, um die gesamte Reise zu planen.</p>
+                    </div>
+                    <div>
                         <label for="destination" class="block text-sm font-medium">Reiseziel für den Planungsauftrag</label>
                         <input id="destination" name="destination" type="text" maxlength="255" value="{{ old('context_version') === $contextVersion ? old('destination', $destination) : $destination }}" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
                     </div>
@@ -68,14 +75,23 @@
                             Öffentliche Webquellen einbeziehen
                         </label>
                     </div>
+                    @if (filled(config('ai.routing_key')))
+                        <input type="hidden" name="routing" value="0">
+                        <label class="block text-sm font-medium"><input type="checkbox" name="routing" value="1" @checked(old('routing', $draft['routing'] ?? false))>
+                            Fahrzeit und Strassenkilometer berechnen
+                        </label>
+                        <p class="text-xs text-slate-600">Dafür erhält openrouteservice die Start- und Zielorte der vorgeschlagenen Autofahrten.</p>
+                    @else
+                        <p class="text-xs text-slate-600">Für die Berechnung von Fahrzeit und Kilometern benötigt TripControl einen openrouteservice-Schlüssel.</p>
+                    @endif
                     <p class="text-xs leading-5 text-slate-600">Beim Erstellen erhält OpenAI das hier angegebene Reiseziel, Reisetyp, Zeitraum, Schwerpunkt und Wünsche sowie Titel, Orte und Zeiten der aktiven Buchungen und Stopps. Gespeicherte Notizen, Belege, Referenzen und Zahlungsdaten bleiben in TripControl.</p>
                     <button type="submit" @disabled(! $available) class="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{{ $draft ? 'Neue Vorschläge erstellen' : 'Vorschläge erstellen' }}</button>
                 </form>
             </section>
 
-            @if ($draft)
+            @if ($draft && (! $selectedDay || $selectedDay === ($draft['day'] ?? null)))
                 <section id="vorschlaege" aria-labelledby="suggestions-heading" class="scroll-mt-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-                    <h2 id="suggestions-heading" class="text-lg font-semibold">Planungsvorschläge</h2>
+                    <h2 id="suggestions-heading" class="text-lg font-semibold">Planungsvorschläge{{ ! empty($draft['day']) ? ' für den '.$dateLabel($draft['day']) : '' }}</h2>
                     <details class="mt-2 text-sm text-slate-600">
                         <summary class="cursor-pointer">Auftrag für diesen Entwurf ansehen</summary>
                         <p class="mt-2">{{ $focusOptions[$draft['focus']] }}@if (filled($draft['destination'])) · {{ $draft['destination'] }} @endif</p>
@@ -104,6 +120,13 @@
                                     <p class="mt-1 break-words text-sm text-slate-600">{{ collect([$idea['from_location'], $idea['to_location']])->filter()->implode(' → ') }}</p>
                                 @endif
                                 <p class="mt-2 whitespace-pre-line break-words text-sm leading-6">{{ $idea['description'] }}</p>
+                                @if (! empty($idea['route']))
+                                    <p class="mt-2 text-sm"><strong>{{ number_format($idea['route']['distance_km'], 1, ',', '’') }} km · ca. {{ $idea['route']['duration_minutes'] }} Min.</strong></p>
+                                    <a target="_blank" rel="noopener noreferrer" class="text-sm underline" href="https://www.google.com/maps/dir/?{{ http_build_query(['api' => 1, 'origin' => $idea['route']['from'], 'destination' => $idea['route']['to'], 'travelmode' => 'driving']) }}">Start und Ziel in Google Maps öffnen</a>
+                                    <p class="text-xs text-slate-600">{{ $idea['route']['from'] }} → {{ $idea['route']['to'] }} · © openrouteservice.org by HeiGIT · © OpenStreetMap contributors</p>
+                                @elseif ($idea['category'] === 'drive' && ! empty($draft['routing']))
+                                    <p class="mt-2 text-sm text-slate-600">Fahrdaten offen. Prüfe die Start- und Zieladresse oder ergänze die Werte nach dem Anlegen.</p>
+                                @endif
                                 @if (! empty($idea['anchors']))
                                     <div class="mt-2 rounded-md bg-slate-50 p-3 text-sm">
                                         <h4 class="font-medium">Bei der Planung berücksichtigen</h4>
@@ -125,7 +148,7 @@
                                     <form class="mt-3" method="POST" action="{{ route('trips.planner.apply', [$trip, 'index' => $index]) }}">
                                         @csrf
                                         <input type="hidden" name="draft_id" value="{{ $draft['id'] }}">
-                                        <button type="submit" @disabled($draft['stale'] || $accepted) class="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{{ $accepted ? 'Im Tagesplan übernommen' : 'Als ungebuchten Stopp übernehmen' }}</button>
+                                        <button type="submit" @disabled($draft['stale'] || $accepted) class="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{{ $accepted ? 'Im Tagesplan übernommen' : ($idea['category'] === 'drive' ? 'Fahrt im Tagesplan erstellen' : 'Als ungebuchten Stopp übernehmen') }}</button>
                                     </form>
                                 @endif
                             </article>

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'routing_key' => env('OPENROUTESERVICE_API_KEY'),
     'daily_limit' => (int) env('AI_DAILY_LIMIT', 60),
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),

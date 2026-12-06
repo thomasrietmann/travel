@@ -22,6 +22,7 @@ class TripPlannerController extends Controller
     {
         $this->authorize('update', $trip);
         $context = $planningContext->forTrip($trip);
+        $selection = $request->validate(['day' => $this->dayRules($context['trip'])]);
         $contextVersion = TripPlanningDraft::fingerprint($context);
         $saved = TripPlanningDraft::forPlanner($trip, $request->user()->id)->first();
         $draft = $saved ? [
@@ -31,7 +32,7 @@ class TripPlannerController extends Controller
 
         return view('planner.show', [
             'trip' => $trip, 'context' => $context, 'contextVersion' => $contextVersion,
-            'draft' => $draft, 'focusOptions' => TripPlanner::FOCUS_OPTIONS,
+            'selectedDay' => $selection['day'] ?? null, 'draft' => $draft, 'focusOptions' => TripPlanner::FOCUS_OPTIONS,
         ]);
     }
 
@@ -39,6 +40,8 @@ class TripPlannerController extends Controller
     {
         $this->authorize('update', $trip);
         $input = $request->validate([
+            'day' => $this->dayRules($trip->planningDates()),
+            'routing' => ['sometimes', 'boolean'],
             'context_version' => ['bail', 'required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
             'destination' => [Rule::requiredIf($request->boolean('research')), 'nullable', 'string', 'max:255'],
             'focus' => ['required', 'string', Rule::in(array_keys(TripPlanner::FOCUS_OPTIONS))],
@@ -50,6 +53,7 @@ class TripPlannerController extends Controller
             'focus.in' => 'Wähle einen gültigen Planungsschwerpunkt.', 'wishes.max' => 'Die Wünsche dürfen höchstens 3000 Zeichen lang sein.',
         ]);
         $settings = [
+            'day' => $input['day'] ?? null, 'routing' => $request->boolean('routing') && filled(config('ai.routing_key')),
             'destination' => $input['destination'] ?? '', 'focus' => $input['focus'],
             'wishes' => $input['wishes'] ?? '', 'research' => $request->boolean('research'),
         ];
@@ -66,11 +70,20 @@ class TripPlannerController extends Controller
             return $redirect->withInput($input)->with('error', 'Der Planungsauftrag konnte nicht abgeschlossen werden. Bitte versuche es später erneut.');
         }
         if (! $created) {
-            return $redirect->withInput($request->only('focus', 'wishes', 'research'))->with('error',
+            return $redirect->withInput($request->only('focus', 'wishes', 'research', 'routing', 'day'))->with('error',
                 'Die Reise wurde seit dem Öffnen des Formulars geändert. Prüfe das aktuelle Ziel und die Fixpunkte und sende deinen Auftrag erneut.');
         }
 
         return $redirect->withFragment('vorschlaege');
+    }
+
+    private function dayRules(array $trip): array
+    {
+        return array_filter([
+            'bail', 'nullable', 'date_format:Y-m-d',
+            $trip['start_date'] ? 'after_or_equal:'.$trip['start_date'] : null,
+            $trip['end_date'] ? 'before_or_equal:'.$trip['end_date'] : null,
+        ]);
     }
 
     public function apply(Request $request, Trip $trip, int $index, TripPlanner $planner): RedirectResponse
