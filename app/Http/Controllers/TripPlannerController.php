@@ -36,7 +36,7 @@ class TripPlannerController extends Controller
         $this->authorize('update', $trip);
         $input = $request->validate([
             'day' => TripPlanner::dayRules($trip->planningDates()),
-            'routing' => ['sometimes', 'boolean'],
+            'routing' => ['sometimes', 'boolean'], 'web_routing' => ['sometimes', 'boolean'],
             'context_version' => ['bail', 'required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
             'destination' => [Rule::requiredIf($request->boolean('research') && ! $request->has('search_area')), 'nullable', 'string', 'max:255'],
             'search_area' => [Rule::requiredIf($request->boolean('research') && $request->has('search_area')), 'nullable', 'string', 'max:255'],
@@ -54,7 +54,7 @@ class TripPlannerController extends Controller
             'focus.in' => 'Wähle einen gültigen Planungsschwerpunkt.', 'wishes.max' => 'Die Wünsche dürfen höchstens 3000 Zeichen lang sein.',
         ]);
         $settings = [
-            'day' => $input['day'] ?? null, 'routing' => $request->boolean('routing') && filled(config('ai.routing_key')) && in_array($input['focus'], ['overview', 'drive'], true),
+            'day' => $input['day'] ?? null, 'routing' => ($request->boolean('routing') || ($request->boolean('research') && $request->boolean('web_routing'))) && filled(config('ai.routing_key')) && in_array($input['focus'], ['overview', 'drive'], true),
             'destination' => $input['destination'] ?? '', 'focus' => $input['focus'],
             'wishes' => $input['wishes'] ?? '', 'research' => $request->boolean('research'),
             'search_area' => $request->boolean('research') ? ($input['search_area'] ?? $input['destination'] ?? null) : null,

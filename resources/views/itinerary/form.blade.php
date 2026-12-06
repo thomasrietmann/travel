@@ -89,6 +89,9 @@
                 @endif
                 <a href="{{ $returnUrl }}" class="px-2 py-2 text-sm font-medium text-slate-600">Abbrechen</a>
                 <button class="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Speichern</button>
+                @if ($stop->kind === 'drive' && filled(config('ai.routing_key')))
+                    <button type="submit" name="measure_drive" value="1" class="planner-primary">Fehlende Fahrdaten berechnen und speichern</button>
+                @endif
             </div>
         </form>
         @if ($stop->exists)

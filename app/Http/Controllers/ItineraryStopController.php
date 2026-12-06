@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ItineraryStopRequest;
 use App\Models\ItineraryStop;
 use App\Models\Trip;
+use App\Services\DriveRouting;
 use App\Services\TripDriveSuggestions;
 use App\Services\TripPlaces;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class ItineraryStopController extends Controller
@@ -77,7 +79,7 @@ class ItineraryStopController extends Controller
 
     public function store(ItineraryStopRequest $request, Trip $trip): RedirectResponse
     {
-        $stop = $trip->stops()->create($request->validated());
+        $stop = $trip->stops()->create($this->stopData($request));
 
         return $this->backToDay($trip, $stop, 'Eintrag zum Tagesplan hinzugefügt.');
     }
@@ -94,7 +96,9 @@ class ItineraryStopController extends Controller
 
     public function update(ItineraryStopRequest $request, Trip $trip, ItineraryStop $stop): RedirectResponse
     {
-        $stop->update($request->safe()->except(['booking_id', 'kind']));
+        $data = $this->stopData($request);
+        unset($data['booking_id'], $data['kind']);
+        $stop->update($data);
 
         return $this->backToDay($trip, $stop, 'Eintrag aktualisiert.');
     }
@@ -105,6 +109,22 @@ class ItineraryStopController extends Controller
         $stop->delete();
 
         return $this->backToDay($trip, $stop, 'Eintrag aus dem Tagesplan entfernt.');
+    }
+
+    private function stopData(ItineraryStopRequest $request): array
+    {
+        $data = $request->validated();
+        if ($data['kind'] === 'drive' && $request->boolean('measure_drive')
+            && (! isset($data['distance_km']) || ! isset($data['duration_minutes']))) {
+            $route = app(DriveRouting::class)->measure($data['start_location'], $data['end_location']);
+            if (! $route) {
+                throw ValidationException::withMessages(['distance_km' => 'Die Route konnte nicht berechnet werden. Prüfe Start und Ziel oder trage Distanz und Fahrzeit ein.']);
+            }
+            $data['distance_km'] ??= $route['distance_km'];
+            $data['duration_minutes'] ??= $route['duration_minutes'];
+        }
+
+        return $data;
     }
 
     private function backToDay(Trip $trip, ItineraryStop $stop, string $message): RedirectResponse

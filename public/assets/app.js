@@ -363,7 +363,7 @@ document.querySelectorAll('[data-planning-form]').forEach((form) => {
             return;
         }
         if (event.submitter?.name === 'topic') return;
-        const search = event.submitter?.value === '1';
+        const search = event.submitter?.name === 'research' && event.submitter.value === '1';
         const reply = form.elements.namedItem('reply');
         const missing = search && !area.value.trim() ? area : (!search && reply && !reply.value.trim() ? reply : null);
         if (missing) {

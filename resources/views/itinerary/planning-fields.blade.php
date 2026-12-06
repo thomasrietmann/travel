@@ -70,6 +70,7 @@
                 @error('duration_minutes') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
             </div>
         </div>
+        <p class="planner-hint">{{ filled(config('ai.routing_key')) ? 'Beim Berechnen erhält openrouteservice Start und Ziel. Bereits eingetragene Werte haben Vorrang.' : 'Für die automatische Berechnung muss der openrouteservice-Schlüssel in TripControl hinterlegt sein.' }}</p>
         <a hidden data-drive-directions target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-slate-700 underline">Route in Google Maps ansehen</a>
     </div>
 @endif

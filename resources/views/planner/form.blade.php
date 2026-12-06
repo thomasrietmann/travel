@@ -15,6 +15,7 @@
     if ($showDraft && $draft['stale']) {
         $wishes = collect([$wishes, ...array_column($draft['refinements'] ?? [], 'reply'), $sameReply ? $oldText('reply') : ''])->filter()->implode("\n");
     }
+    $measureDrive = $focus === 'drive' && filled(config('ai.routing_key'));
     $webFirst = $focus === 'meal' && (! $replying || $draft['research'] || ! $draft['suggestions']);
     $webAction = $focus === 'meal' ? 'Restaurants im Web suchen' : 'Mit Webquellen planen';
     $privateAction = $replying ? ($draft['questions'] ? 'Antwort senden' : 'Vorschlag anpassen') : $actions[$focus];
@@ -61,13 +62,15 @@
         </details>
     @endif
 
-    @if (in_array($focus, ['drive', 'overview'], true) && filled(config('ai.routing_key')))
+    @if ($focus === 'overview' && filled(config('ai.routing_key')))
         <div>
             <label class="planner-route"><input type="checkbox" name="routing" value="1" @checked(old('routing', $replying && ! empty($draft['routing'])))> Fahrzeit und Kilometer berechnen</label>
             <p class="planner-hint">openrouteservice erhält dafür Start und Ziel der vorgeschlagenen Fahrten.</p>
         </div>
+    @elseif ($measureDrive)
+        <p class="planner-hint">Beim Berechnen erhält openrouteservice Start und Ziel der Fahrt.</p>
     @elseif ($focus === 'drive')
-        <p class="planner-hint">Fahrzeit und Kilometer kannst du nach der Übernahme im Tagesplan ergänzen.</p>
+        <p class="planner-hint">Für die automatische Berechnung muss der openrouteservice-Schlüssel hinterlegt sein.</p>
     @endif
 
     @if ($webFirst && $replying)
@@ -81,13 +84,19 @@
         @if ($webFirst)
             <button type="submit" name="research" value="1" class="planner-primary" @disabled(! $available)>{{ $webAction }}</button>
         @endif
-        <button type="submit" name="research" value="0" class="{{ $webFirst ? 'planner-secondary' : 'planner-primary' }}" @disabled(! $available)>{{ $privateAction }}</button>
+        @if ($measureDrive)
+            <button type="submit" name="routing" value="1" class="planner-primary" @disabled(! $available)>Fahrt mit Distanz und Dauer planen</button>
+        @endif
+        <button type="submit" name="research" value="0" class="{{ $webFirst || $measureDrive ? 'planner-secondary' : 'planner-primary' }}" @disabled(! $available)>{{ $measureDrive ? 'Ohne Fahrdaten planen' : $privateAction }}</button>
     </div>
     @unless ($webFirst)
         <details class="planner-settings" @if ($errors->has('search_area') || old('research')) open @endif>
             <summary>Öffentliche Quellen durchsuchen</summary>
             <div class="mt-2 space-y-3">
                 @include('planner.search-area')
+                @if ($measureDrive)
+                    <label><input type="checkbox" name="web_routing" value="1"> Bei der Websuche auch Fahrdaten berechnen</label>
+                @endif
                 <button type="submit" name="research" value="1" class="planner-secondary" @disabled(! $available)>{{ $webAction }}</button>
             </div>
         </details>

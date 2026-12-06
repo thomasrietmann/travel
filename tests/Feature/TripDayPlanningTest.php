@@ -4,10 +4,34 @@ namespace Tests\Feature;
 
 use App\Models\Trip;
 use App\Models\User;
+use App\Services\DriveRouting;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class TripDayPlanningTest extends TestCase
 {
+    public function test_drive_calculation_saves_missing_values_and_keeps_manual_values_on_edit(): void
+    {
+        $trip = Trip::factory()->create();
+        $this->actingAs($trip->user);
+        config(['ai.routing_key' => 'test-key']);
+        $fields = ['kind' => 'drive', 'start_date' => '2027-06-08', 'start_location' => 'Hotel', 'end_location' => 'Park', 'measure_drive' => 1];
+        $routing = $this->mock(DriveRouting::class);
+        $routing->shouldReceive('measure')->with('Hotel', 'Park')->times(3)->andReturn(
+            ['distance_km' => 12.75, 'duration_minutes' => 20], ['distance_km' => 12.75, 'duration_minutes' => 20], null,
+        );
+        $this->get(route('trips.stops.create', [$trip, 'kind' => 'drive']))->assertOk()->assertSeeText('Fehlende Fahrdaten berechnen und speichern');
+        $this->post(route('trips.stops.store', $trip), $fields)->assertSessionHasNoErrors();
+        $drive = $trip->stops()->sole();
+        $this->assertEquals([12.75, 20], [$drive->distance_km, $drive->duration_minutes]);
+        $edit = route('trips.stops.update', [$trip, $drive]);
+        $this->put($edit, [...$fields, 'distance_km' => '15.50', 'duration_minutes' => ''])->assertSessionHasNoErrors();
+        $this->put($edit, [...$fields, 'distance_km' => '', 'duration_minutes' => ''])->assertSessionHasErrors('distance_km');
+        $drive->refresh();
+        $this->assertEquals([15.50, 20], [$drive->distance_km, $drive->duration_minutes]);
+        Http::assertNothingSent();
+    }
+
     public function test_outbound_drive_park_visit_and_return_share_one_day_without_bookings(): void
     {
         $trip = Trip::factory()->create(['start_date' => '2027-06-06']);
