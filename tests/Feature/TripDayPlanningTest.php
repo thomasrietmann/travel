@@ -10,6 +10,21 @@ use Tests\TestCase;
 
 class TripDayPlanningTest extends TestCase
 {
+    public function test_geocoding_accepts_nearby_duplicates_of_the_same_address(): void
+    {
+        config(['ai.routing_key' => 'test-key']);
+        $hit = fn ($latitude) => ['properties' => ['confidence' => 0.95, 'label' => 'Teststrasse 10, Zürich'],
+            'geometry' => ['coordinates' => [8.54, $latitude]]];
+        Http::fake([
+            'https://api.heigit.org/pelias/*' => Http::response(['features' => [$hit(47.378), $hit(47.3781)]]),
+            'https://api.heigit.org/openrouteservice/*' => Http::response(['routes' => [['summary' => ['distance' => 2400, 'duration' => 270]]]]),
+        ]);
+        $route = (new DriveRouting)->measure('Teststrasse 10, Zürich', '47.3664, 8.5476');
+        $this->assertSame(2.4, $route['distance_km']);
+        $this->assertSame(5, $route['duration_minutes']);
+        Http::assertSentCount(2);
+    }
+
     public function test_routing_check_distinguishes_driving_access_from_geocoding_access(): void
     {
         config(['ai.routing_key' => 'test-key']);

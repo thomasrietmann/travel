@@ -109,15 +109,39 @@ class DriveRouting
         $second = $response->json('features.1.properties.confidence');
         $point = $first['geometry']['coordinates'] ?? null;
         $label = $first['properties']['label'] ?? null;
-        $samePlace = $point === $response->json('features.1.geometry.coordinates') && $label === $response->json('features.1.properties.label');
+        $otherPoint = $response->json('features.1.geometry.coordinates');
+        $samePlace = $label === $response->json('features.1.properties.label')
+            && $this->nearbyPoints($point, $otherPoint);
         if (! is_numeric($confidence) || $confidence < 0.8
             || (! $samePlace && $second !== null && $second >= $confidence - 0.05)
             || ! is_array($point) || count($point) !== 2 || ! is_numeric($point[0] ?? null) || ! is_numeric($point[1] ?? null)
             || abs($point[0]) > 180 || abs($point[1]) > 90 || ! is_string($label) || blank($label)) {
-            $this->failure = "$side konnte nicht eindeutig zugeordnet werden. Gib die genaue Adresse oder Koordinaten (Breitengrad, Längengrad) ein.";
+            $reason = match (true) {
+                $first === null => 'kein Treffer',
+                ! is_numeric($confidence) || $confidence < 0.8 => 'Treffer zu ungenau',
+                ! $samePlace && $second !== null && $second >= $confidence - 0.05 => 'mehrere ähnliche Treffer',
+                default => 'ungültiger Kartenpunkt',
+            };
+            $this->failure = "$side konnte nicht eindeutig zugeordnet werden ($reason). Gib die genaue Adresse oder Koordinaten (Breitengrad, Längengrad) ein.";
             return null;
         }
 
         return $this->places[$text] = ['point' => $point, 'label' => $label];
+    }
+
+    private function nearbyPoints(mixed $first, mixed $second): bool
+    {
+        foreach ([$first, $second] as $point) {
+            if (! is_array($point) || ! is_numeric($point[0] ?? null) || ! is_numeric($point[1] ?? null)
+                || abs($point[0]) > 180 || abs($point[1]) > 90) {
+                return false;
+            }
+        }
+
+        // Separate map datasets can place the same address a few metres apart.
+        $north = ($second[1] - $first[1]) * 111320;
+        $east = ($second[0] - $first[0]) * 111320 * cos(deg2rad($first[1]));
+
+        return hypot($north, $east) <= 30;
     }
 }
