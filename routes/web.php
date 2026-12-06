@@ -16,6 +16,7 @@ use App\Http\Controllers\OpenTasksController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TripController;
+use App\Http\Controllers\TripPlannerController;
 use App\Http\Controllers\TripShareController;
 use Illuminate\Support\Facades\Route;
 
@@ -58,6 +59,9 @@ Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {
     Route::delete('/settings/birthdays/{birthday}', [SettingsController::class, 'destroyBirthday'])->name('settings.birthdays.destroy');
 
     Route::resource('trips', TripController::class);
+    Route::get('/trips/{trip}/planner', [TripPlannerController::class, 'show'])->name('trips.planner.show');
+    Route::post('/trips/{trip}/planner', [TripPlannerController::class, 'generate'])->middleware('throttle:ai-import')->name('trips.planner.generate');
+    Route::post('/trips/{trip}/planner/suggestions/{index}', [TripPlannerController::class, 'apply'])->whereNumber('index')->name('trips.planner.apply');
     Route::resource('trips.stops', ItineraryStopController::class)->scoped()->except(['index', 'show']);
     Route::post('/trips/{trip}/shares', [TripShareController::class, 'store'])->name('trips.shares.store');
     Route::patch('/trips/{trip}/shares/{user}', [TripShareController::class, 'update'])->name('trips.shares.update');

@@ -32,10 +32,10 @@ class TripItinerary
                 array_push($events, ...$this->events($booking, null));
             }
         }
-        if (! $flightsOnly) {
-            foreach ($trip->stops->whereNull('booking_id') as $stop) {
-                array_push($events, ...$this->events(null, $stop));
-            }
+        $manual = $trip->stops->whereNull('booking_id');
+        $plannedFlights = $manual->where('planning_category', 'flight');
+        foreach ($flightsOnly ? $plannedFlights : $manual as $stop) {
+            array_push($events, ...$this->events(null, $stop));
         }
 
         $days = collect($events)->groupBy('date')->sortKeys()->map($this->sortDay(...));
@@ -44,7 +44,7 @@ class TripItinerary
             'days' => $days,
             'driveTotals' => $days->map($this->driveTotal(...)),
             'unplaced' => $unplaced,
-            'hasFlights' => $flights->isNotEmpty(),
+            'hasFlights' => $flights->isNotEmpty() || $plannedFlights->isNotEmpty(),
             'flightReferences' => $flights->whereNotNull('booking_reference')->countBy('booking_reference'),
         ];
     }
@@ -70,7 +70,7 @@ class TripItinerary
         $source = $stop ?? $booking;
         $start = $source->start_date?->toDateString();
         $end = $source->end_date?->toDateString();
-        $category = $booking?->category;
+        $category = $booking?->category ?? $stop?->planning_category;
         $base = [
             'title' => $source->title, 'booking' => $booking, 'stop' => $stop,
             'endClock' => null, 'endZone' => null,
@@ -86,7 +86,8 @@ class TripItinerary
             ...$base, 'date' => $end, 'time' => $this->clock($stop?->end_time),
             'zone' => $stop?->end_timezone, 'location' => $stop?->end_location,
         ];
-        $label = $booking?->category_label ?? ($stop?->kind === 'activity' ? 'Aktivität' : 'Stopp');
+        $label = $booking?->category_label ?? ItineraryStop::PLANNING_CATEGORIES[$stop?->planning_category]
+            ?? ($stop?->kind === 'activity' ? 'Aktivität' : 'Stopp');
         [$begin, $finish, $startOrder, $endOrder] = match ($category) {
             'hotel' => ['Check-in', 'Check-out', 60, 10],
             'car', 'camper' => ['Abholung', 'Rückgabe', 40, 20],

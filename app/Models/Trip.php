@@ -17,7 +17,7 @@ class Trip extends Model
     /** @use HasFactory<TripFactory> */
     use HasFactory;
 
-    public const TYPES = ['family_camper', 'coastertrip', 'roadtrip', 'citytrip', 'other'];
+    public const TYPES = ['family_camper', 'coastertrip', 'roadtrip', 'citytrip', 'daytrip', 'other'];
 
     public const STATUSES = ['idea', 'planned', 'booked', 'ready', 'completed'];
 
@@ -26,6 +26,7 @@ class Trip extends Model
         'coastertrip' => 'Achterbahnreise',
         'roadtrip' => 'Rundreise',
         'citytrip' => 'Städtereise',
+        'daytrip' => 'Tagestrip',
         'other' => 'Sonstiges',
     ];
 

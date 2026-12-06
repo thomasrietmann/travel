@@ -72,10 +72,4 @@
         </div>
         <a hidden data-drive-directions target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-slate-700 underline">Route in Google Maps ansehen</a>
     </div>
-@else
-    <div>
-        <label for="notes" class="text-sm font-medium">Notizen <span class="font-normal text-slate-600">(optional)</span></label>
-        <textarea id="notes" name="notes" rows="3" maxlength="4000" placeholder="z. B. Fastpass gekauft, Zeitfenster 10–11 Uhr" class="{{ $inputClass }}">{{ old('notes', $stop->notes) }}</textarea>
-        @error('notes') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
-    </div>
 @endif

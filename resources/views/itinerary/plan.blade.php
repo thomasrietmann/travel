@@ -5,6 +5,7 @@
             <div class="flex flex-wrap items-center gap-2 text-sm font-medium">
                 <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'drive', 'date' => $openDay]) }}" class="rounded-md bg-slate-950 px-3 py-2 text-white hover:bg-slate-800">Autofahrt planen</a>
                 <a href="{{ route('trips.stops.create', [$trip, 'kind' => 'activity', 'date' => $openDay]) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Aktivität planen</a>
+                <a href="{{ route('trips.planner.show', $trip) }}" class="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">KI-Reiseplaner</a>
                 <a href="{{ route('trips.stops.create', $trip) }}" class="px-2 py-2 text-slate-700 hover:underline">Stopp hinzufügen</a>
             </div>
         @endif
@@ -62,13 +63,14 @@
                     @php
                         $booking = $event['booking'];
                         $stop = $event['stop'];
+                        $flight = ($booking?->category ?? $stop?->planning_category) === 'flight';
                     @endphp
                     <li class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:gap-4">
                         <div class="col-start-1 row-start-1 min-w-0 break-words text-xs leading-5 text-slate-600">
-                            <span class="font-semibold text-slate-700">{{ $event['label'] }}</span>
+                            <span class="font-semibold text-slate-700">{{ $event['label'] }}{{ $stop?->planning_category ? ' · geplant' : '' }}</span>
                             @if ($event['time'])
                                 <span class="ml-1 sm:ml-0 sm:block"><span class="font-medium tabular-nums">{{ $event['time'] }}</span> {{ $event['zone'] }}</span>
-                            @elseif ($booking?->category === 'flight' || $hasTimedEntries)
+                            @elseif ($flight || $hasTimedEntries)
                                 <span class="ml-1 sm:ml-0 sm:block">Uhrzeit offen</span>
                             @endif
                         </div>
@@ -85,10 +87,19 @@
                                 <p class="mt-0.5 text-sm text-slate-700">{{ $event['driveDetails'] }}</p>
                             @endif
                             @if ($event['endClock'])
-                                <p class="text-xs text-slate-600">{{ $stop?->kind === 'drive' ? 'Geplante Ankunft' : ($booking?->category === 'flight' ? 'Ankunft' : 'Ende') }} {{ $event['endClock'] }} {{ $event['endZone'] }}</p>
+                                <p class="text-xs text-slate-600">{{ $stop?->kind === 'drive' ? 'Geplante Ankunft' : ($flight ? 'Ankunft' : 'Ende') }} {{ $event['endClock'] }} {{ $event['endZone'] }}</p>
                             @endif
-                            @if ($stop?->kind === 'activity' && filled($stop->notes))
+                            @if (filled($stop?->notes))
                                 <p class="mt-0.5 whitespace-pre-line text-sm text-slate-700">{{ $stop->notes }}</p>
+                            @endif
+                            @if ($stop?->planning_sources)
+                                <ul aria-label="Quellen zu {{ $event['title'] }}" class="mt-1 space-y-1 text-xs">
+                                    @foreach ($stop->planning_sources as $source)
+                                        @if (in_array(parse_url($source['url'], PHP_URL_SCHEME), ['https', 'http'], true))
+                                            <li><a href="{{ $source['url'] }}" target="_blank" rel="noopener noreferrer" class="break-words text-slate-700 underline">{{ $source['title'] ?: $source['url'] }}</a></li>
+                                        @endif
+                                    @endforeach
+                                </ul>
                             @endif
                             @if ($booking)
                                 @include('itinerary.booking-meta')

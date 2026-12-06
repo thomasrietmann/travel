@@ -18,7 +18,7 @@ class StagingInventory
             throw new RuntimeException('APP_KEY fehlt.');
         }
         $tables = self::TABLES;
-        foreach (['itinerary_stops', 'booking_flight_extractions', 'booking_imports', 'booking_import_files'] as $table) {
+        foreach (['itinerary_stops', 'booking_flight_extractions', 'booking_imports', 'booking_import_files', 'trip_planning_drafts'] as $table) {
             if (! Schema::hasTable($table)) {
                 continue;
             }

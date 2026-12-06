@@ -9,6 +9,11 @@ class ItineraryStop extends Model
 {
     public const KINDS = ['stop', 'drive', 'activity'];
 
+    public const PLANNING_CATEGORIES = [
+        'flight' => 'Flug', 'drive' => 'Fahrt', 'hotel' => 'Unterkunft',
+        'activity' => 'Aktivität', 'meal' => 'Verpflegung',
+    ];
+
     protected $attributes = ['kind' => 'stop'];
 
     protected $fillable = [
@@ -19,7 +24,10 @@ class ItineraryStop extends Model
 
     protected function casts(): array
     {
-        return ['start_date' => 'date', 'end_date' => 'date', 'distance_km' => 'decimal:2', 'duration_minutes' => 'integer'];
+        return [
+            'start_date' => 'date', 'end_date' => 'date', 'distance_km' => 'decimal:2',
+            'duration_minutes' => 'integer', 'planning_sources' => 'array',
+        ];
     }
 
     public function trip(): BelongsTo

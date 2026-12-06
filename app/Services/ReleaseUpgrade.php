@@ -19,6 +19,7 @@ class ReleaseUpgrade
         '2026_12_03_000002_create_booking_imports',
         '2026_12_03_000003_add_share_roles_and_countdown_selection',
         '2026_12_06_000001_add_planning_fields_to_itinerary_stops',
+        '2026_12_06_000002_create_trip_planning_drafts',
     ];
 
     /** Refuse a fresh install, unexpected migrations, or a partially applied MySQL DDL change. */
@@ -46,6 +47,7 @@ class ReleaseUpgrade
         $imports = [Schema::hasTable('booking_imports'), Schema::hasTable('booking_import_files')];
         $sharing = [Schema::hasColumn('trip_user', 'role'), Schema::hasColumn('users', 'countdown_trip_ids'), Schema::hasColumn('users', 'countdown_birthdays')];
         $planning = array_map(fn ($field) => Schema::hasColumn('itinerary_stops', $field), ['kind', 'distance_km', 'duration_minutes', 'notes']);
+        $drafts = [Schema::hasTable('trip_planning_drafts'), Schema::hasColumn('itinerary_stops', 'planning_category'), Schema::hasColumn('itinerary_stops', 'planning_sources')];
         if ($first !== in_array(self::MIGRATIONS[0], $ran, true)
             || $second !== array_fill(0, 3, in_array(self::MIGRATIONS[1], $ran, true))
             || Schema::hasColumn('bookings', 'deposit_amount') !== in_array(self::MIGRATIONS[2], $ran, true)
@@ -54,7 +56,8 @@ class ReleaseUpgrade
             || $cancellation !== array_fill(0, 4, in_array(self::MIGRATIONS[5], $ran, true))
             || $imports !== array_fill(0, 2, in_array(self::MIGRATIONS[6], $ran, true))
             || $sharing !== array_fill(0, 3, in_array(self::MIGRATIONS[7], $ran, true))
-            || $planning !== array_fill(0, 4, in_array(self::MIGRATIONS[8], $ran, true))) {
+            || $planning !== array_fill(0, 4, in_array(self::MIGRATIONS[8], $ran, true))
+            || $drafts !== array_fill(0, 3, in_array(self::MIGRATIONS[9], $ran, true))) {
             throw new DomainException('Partielle oder fremde Schemaänderung erkannt. Nicht blind wiederholen; Schema und migrations-Tabelle prüfen.');
         }
         if ($second[0] && ! DB::table('email_identity_lock')->where('id', 1)->exists()) {

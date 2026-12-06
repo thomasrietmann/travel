@@ -126,6 +126,12 @@ Den [bestätigten Metanet-Cache-Ablauf](DEPLOY_METANET.md#6-webfreigabe-und-smok
 - `.env`, Logs, Dumps, vendor-Dateien, weitere statische Aliase und ausgelagerte Dokumentwurzeln ebenfalls prüfen. Backup- und Evidenzordner niemals als Domain/Document Root exponieren.
 - Lokale Assets, Mobilansicht, Formulare, CSP und Countdown-Bestandslinks innerhalb des Zugangsschutzes abnehmen. Neue Cookie-Einstellungen für Staging prüfen.
 
+### KI-Reiseplanung im Web prüfen
+
+Für die Abnahme eine eigene Testreise mit einem datierten Flug, einem Hotel und einem Parkeintritt verwenden. Mit eingerichtetem Staging-API-Schlüssel unter **Tagesplan → KI-Reiseplaner** eine Essenspause nach dem Eintritt anfordern. Prüfen, dass die Ortszeiten stimmen und der Agent die gebuchte Unterkunft berücksichtigt. Bei aktivierter Webrecherche die Quelle am Vorschlag öffnen. Damit sind auch der Modellzugang und die Antwortzeit über den Webserver geprüft.
+
+Einen datierten Vorschlag übernehmen und die Buchungsliste mit dem Ausgangsstand vergleichen. Der neue Eintrag muss im Tagesplan bearbeitbar sein. Einen weiteren Entwurf erstellen, dann in einem zweiten Tab einen Fixpunkt ändern. Beim anschliessenden Übernahmeversuch muss der Planer auf die geänderten Reisedaten hinweisen.
+
 ## E. SMTP und IMAP getrennt prüfen
 
 In Plesk die tatsächlichen TLS-Hostnamen für `travel.at@aufbollen.ch` feststellen, statt die Staging-Webdomain als Mailhost zu raten. Metanet dokumentiert SMTPS auf 465, STARTTLS auf 587 und IMAPS auf 993; Zertifikatsname und Host müssen passen ([Mail-TLS-Dokumentation](https://www.metanet.ch/de/support/webhosting-e-mail/mail/sicherer-e-mailverkehr-ssl)). Die Anwendung erzwingt jetzt auch bei STARTTLS eine verschlüsselte Verbindung vor Authentifizierung.

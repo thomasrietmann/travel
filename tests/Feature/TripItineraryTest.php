@@ -51,6 +51,22 @@ class TripItineraryTest extends TestCase
         $this->assertSame(900.0, $trip->total_amount_chf); // The cancelled booking is settled separately.
     }
 
+    public function test_an_accepted_unbooked_flight_appears_in_the_flight_filter_with_its_local_arrival(): void
+    {
+        $trip = Trip::factory()->create();
+        $stop = $trip->stops()->make([
+            'title' => 'Nachtflug nach Zürich', 'start_date' => '2027-06-06', 'start_location' => 'JFK',
+            'end_date' => '2027-06-07', 'end_location' => 'ZRH', 'end_time' => '09:15', 'end_timezone' => 'Europe/Zurich',
+        ]);
+        $stop->planning_category = 'flight';
+        $stop->save();
+        $trip->stops()->create(['title' => 'Ausflug', 'kind' => 'activity', 'start_date' => '2027-06-07']);
+        $this->actingAs($trip->user)->get(route('trips.show', [$trip, 'plan' => 'fluege']))->assertOk()
+            ->assertSeeText('Nur Flüge')->assertSeeText('Nachtflug nach Zürich')->assertSeeText('Ankunft')
+            ->assertSeeText('09:15')->assertSeeText('Europe/Zurich')->assertDontSeeText('Ausflug');
+        $this->assertDatabaseEmpty('bookings');
+    }
+
     public function test_multiple_legs_of_one_booking_use_their_local_dates_times_and_one_price(): void
     {
         $trip = Trip::factory()->create(['start_date' => '2027-06-06', 'end_date' => '2027-06-15']);

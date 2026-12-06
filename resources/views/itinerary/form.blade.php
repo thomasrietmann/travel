@@ -2,7 +2,8 @@
 
 @section('content')
     @php
-        $flight = $booking?->category === 'flight';
+        $category = $booking?->category ?? $stop->planning_category;
+        $flight = $category === 'flight';
         $name = match ($stop->kind) {
             'drive' => 'Autofahrt',
             'activity' => 'Aktivität',
@@ -10,7 +11,7 @@
         };
         $returnUrl = route('trips.show', [$trip, 'tag' => $stop->start_date?->toDateString()]).'#tagesplan';
         $inputClass = 'mt-1 block w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-700';
-        $headings = match ($booking?->category) {
+        $headings = match ($category) {
             'flight' => ['Abflug', 'Ankunft'],
             'hotel' => ['Check-in', 'Check-out'],
             'car', 'camper' => ['Abholung', 'Rückgabe'],
@@ -21,7 +22,7 @@
         <a href="{{ $returnUrl }}" class="text-sm font-medium text-slate-600 hover:underline">Zurück zum Tagesplan</a>
         <h1 class="mt-3 text-2xl font-semibold tracking-tight">{{ $name }} {{ $stop->exists ? 'bearbeiten' : 'hinzufügen' }}</h1>
         <p class="mt-1 text-sm text-slate-600">{{ $trip->title }} @if ($booking) · {{ $booking->title }} @if ($booking->booking_reference) · Ref. {{ $booking->booking_reference }} @endif @if ($booking->start_date || $booking->end_date) · {{ $booking->date_range_label }} @endif @endif</p>
-        @if ($flight)
+        @if ($flight && $booking)
             <p class="mt-2 text-sm text-slate-600">Erfasse jeden Flugabschnitt mit seinen Ortszeiten. Preis und Belege gehören zur gemeinsamen Flugbuchung.</p>
         @endif
 
@@ -72,6 +73,11 @@
                     </fieldset>
                 @endforeach
             @endif
+            <div>
+                <label for="notes" class="text-sm font-medium">Notizen <span class="font-normal text-slate-600">(optional)</span></label>
+                <textarea id="notes" name="notes" rows="3" maxlength="4000" @if ($stop->kind === 'activity') placeholder="z. B. Fastpass gekauft, Zeitfenster 10–11 Uhr" @endif class="{{ $inputClass }}">{{ old('notes', $stop->notes) }}</textarea>
+                @error('notes') <p class="text-sm text-red-700">{{ $message }}</p> @enderror
+            </div>
             <datalist id="timezones">
                 @foreach (\DateTimeZone::listIdentifiers() as $zone)
                     <option value="{{ $zone }}"></option>

@@ -46,7 +46,7 @@ class ItineraryStopRequest extends FormRequest
                 : $unused,
             'distance_km' => $kind === 'drive' ? ['bail', 'nullable', 'decimal:0,2', 'between:0,999999.99'] : $unused,
             'duration_minutes' => $kind === 'drive' ? ['bail', 'nullable', 'integer', 'min:1', 'max:4294967295'] : $unused,
-            'notes' => $kind === 'activity' ? ['nullable', 'string', 'max:4000'] : $unused,
+            'notes' => ['nullable', 'string', 'max:4000'],
         ];
         if ($kind === 'drive') {
             $rules['start_location'] = $rules['end_location'] = ['required', 'string', 'max:255'];

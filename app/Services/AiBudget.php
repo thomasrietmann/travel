@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Exceptions\AiBudgetExceeded;
 use Illuminate\Support\Facades\RateLimiter;
-use RuntimeException;
 
 class AiBudget
 {
@@ -13,7 +13,7 @@ class AiBudget
         // attempt uses the shared cache; an additional process lock makes check+increment atomic.
         app(ProcessLock::class)->run('ai-budget-'.$userId, function () use ($key): void {
             if (RateLimiter::tooManyAttempts($key, config('ai.daily_limit', 60))) {
-                throw new RuntimeException('Das tägliche AI-Limit wurde erreicht.');
+                throw new AiBudgetExceeded('Das tägliche AI-Limit wurde erreicht.');
             }
             RateLimiter::hit($key, 86400);
         });

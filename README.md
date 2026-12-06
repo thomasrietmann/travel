@@ -51,6 +51,16 @@ An LEG orientiert: kleine Controller, FormRequests, Policies, fachliche Dienste,
 - `IncomingMailImporter` orchestriert `ImapMailbox`, `TrustedMailSender`, `MailContentReader` und `MailPdfRenderer`. Alle Aufrufwege teilen eine Prozesssperre.
 - `UsesOpenAi` und `AiBudget` bündeln API-Verhalten und Verbrauchslimits. Sicherheitsheader und minimierte Aktionslogs liegen in Middleware.
 
+## KI-Reiseplaner
+
+Unter **Reise → Tagesplan → KI-Reiseplaner** können Eigentümer und Bearbeitende einen persönlichen Entwurf erstellen. Wähle die gesamte Reise oder einen Schwerpunkt wie Flüge, Fahrten, Unterkunft, Aktivitäten oder Verpflegung. Im Wunschfeld kannst du zum Beispiel angeben, dass ihr nach der Landung direkt ins Hotel fahren und am Parktag eine lange Mittagspause einplanen möchtet. Für Tagesausflüge steht der Reisetyp «Tagestrip» zur Verfügung.
+
+Erst mit **Vorschläge erstellen** erhält OpenAI das sichtbare Reiseziel, den Reisetyp, den Zeitraum, den Schwerpunkt und deine Wünsche sowie die aktiven Buchungen und Tagesplaneinträge mit Art, Titel, Status, Orten und Ortszeiten. Gespeicherte Notizen, Buchungsreferenzen, Zahlungsfelder und Belege bleiben in TripControl. Die optionale Webrecherche erhält nur das im Formular gewählte Ziel und den Schwerpunkt. Die zugehörigen Quellen stehen direkt beim Vorschlag.
+
+Der Agent prüft erste Ideen mit dem lokalen Werkzeug `check_plan` und erhält die Ergebnisse für seine Überarbeitung. TripControl gleicht auch den fertigen Entwurf mit den Fixpunkten ab. Eine unklare Ticketgültigkeit kann so zu einer Rückfrage führen. Erst deine Einzelbestätigung fügt einen datierten Vorschlag als bearbeitbaren, ungebuchten Eintrag hinzu. Wenn jemand zwischenzeitlich einen Fixpunkt bearbeitet, fordert TripControl einen neuen Entwurf an.
+
+Der Planer nutzt den vorhandenen `OPENAI_API_KEY`. Das Modell ist mit `OPENAI_PLANNER_MODEL` konfigurierbar und auf `gpt-6.2-sol` voreingestellt. Ein Auftrag benötigt zwei synchrone Responses-Aufrufe, mit Webrecherche drei. Jeder zählt für `AI_DAILY_LIMIT`. Alle verwenden `store: false`. [OpenAI-Modell](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [Function Calling](https://developers.openai.com/api/docs/guides/function-calling) · [Websuche](https://developers.openai.com/api/docs/guides/tools-web-search)
+
 ## AI- und Mailimport
 
 Ein gesetzter `OPENAI_API_KEY` aktiviert die Belegerkennung. Auf der Reiseseite lassen sich bis zu drei Dateien à 10 MiB zur Prüfung einlesen. «Manuell erfassen» und «Nur als Dokument ablegen» stehen unabhängig davon zur Verfügung. Webbelege und authentifizierte Weiterleitungen erscheinen im persönlichen Belegeingang. Dort lassen sich Original, Daten, Gesamtpreis und Anzahlung prüfen. Bei überlappenden Reisen wählt der Absender die Zielreise. «Beleg übernehmen» speichert die geprüfte Buchung, aktualisiert eine gewählte Buchung, hängt den Beleg an oder legt ihn als Reisedokument ab.

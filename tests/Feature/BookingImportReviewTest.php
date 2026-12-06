@@ -201,7 +201,7 @@ class BookingImportReviewTest extends TestCase
         $first = Trip::factory()->for($user)->create($dates);
         $second = Trip::factory()->create($dates);
         $second->sharedUsers()->attach($user, ['role' => 'editor']);
-        $readOnly = Trip::factory()->create($dates);
+        $readOnly = Trip::factory()->create([...$dates, 'title' => 'Nur lesbare Testreise']);
         $readOnly->sharedUsers()->attach($user, ['role' => 'reader']);
         $mail = ImportedMail::create(['user_id' => $user->id, 'message_id' => 'test-mail', 'sender_email' => $user->email, 'subject' => 'Hotelbeleg', 'status' => 'processing']);
         app(BookingImports::class)->mail($user, $mail, ['body' => 'Originaler Mailtext', 'attachments' => []],
