@@ -23,6 +23,7 @@ class TrustedMailSender
         return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null;
     }
 
+    /** Select the outer From address under the configured policy; the importer checks account ownership separately. */
     public function address(object $headers, string $rawHeaders, ?Closure $readBody = null): ?string
     {
         $email = $this->fromAddress($headers, $rawHeaders);
@@ -30,6 +31,9 @@ class TrustedMailSender
             return null;
         }
         $mode = config('mail_import.auth_mode', 'authserv');
+        if ($mode === 'verified_sender') {
+            return $email;
+        }
         if ($mode === 'dkim') {
             return $readBody && $this->dkim->accepts($email, $headers, $rawHeaders, $readBody) ? $email : null;
         }

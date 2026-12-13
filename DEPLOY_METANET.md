@@ -216,6 +216,14 @@ Bereinigung gezielt aktivieren, z. B. alle zehn Minuten `PHP83 /absoluter/projek
 
 Vorhandene Benutzer behalten Webzugang auch ohne Adressbestätigung. Für den Import bestätigen sie ihre Hauptadresse und Aliase unter Einstellungen. Widersprüchliche historische Zuordnungen werden zurückgehalten und müssen mit den betroffenen Besitzern geklärt werden. Die Migration übernimmt keine ungeprüfte Alias-Bestätigung.
 
+**Nur die bestätigte Absenderadresse verwenden.** Nach Bereitstellung des Codes in der produktiven `.env` die vorhandenen Werte auf `MAIL_IMPORT_ENABLED=true` und `MAIL_IMPORT_AUTH_MODE=verified_sender` setzen. Anschliessend im Projektordner mit `artisan` den Konfigurationscache leeren.
+
+```bash
+/opt/php83/bin/php artisan config:clear
+```
+
+TripControl vergleicht die Von-Adresse der äusseren Nachricht mit den bestätigten Haupt- und Zusatzadressen der Reisekonten. Dieser Modus benötigt keine DKIM-Signatur und keine Auskunft von Metanet. Auch gefälschte Von-Angaben können zur KI-Auswertung und zu einem privaten Prüfentwurf führen. Für bereits zurückgehaltene Mails nach Bestätigung der zugehörigen Adresse unter **Administration → E-Mail-Import** bei der betreffenden ID **Erneut freigeben** wählen. **Postfach jetzt abrufen** startet den nächsten Abruf.
+
 **Übergangsweise direkt mit DKIM importieren.** Den aktualisierten Code und die Abhängigkeiten aus `composer.lock` installieren. In der produktiven `.env` `MAIL_IMPORT_ENABLED=true` und `MAIL_IMPORT_AUTH_MODE=dkim` setzen. `MAIL_IMPORT_AUTH_RESULTS_TRUSTED` kann `false` und `MAIL_IMPORT_AUTHSERV_IDS` leer bleiben. Mit dem PHP der Installation `artisan config:clear` ausführen. Beim Weiterleiten die Importadresse in **An** oder **Cc** eintragen. Adminseite und Cron verwenden denselben Modus.
 
 TripControl prüft die äußere Nachricht mit dem öffentlichen DKIM-Schlüssel aus DNS. Eine Signatur der genauen `From`-Domain muss den vollständigen Mailinhalt, den Empfänger und den vorhandenen Betreff abdecken. Unterstützt werden RSA-SHA256 und Ed25519-SHA256. Ein fehlender DNS-Schlüssel oder eine unbrauchbare Signatur hält die Mail ungelesen im Postfach. Eine lokal gespeicherte Weiterleitung kann mit `artisan mail:check-sender /privater/pfad/beispiel.eml` geprüft werden.

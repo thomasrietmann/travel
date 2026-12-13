@@ -47,8 +47,8 @@ class IncomingMailImporter
             if ($problem !== null) {
                 $problems[] = $problem;
             }
-        } else {
-            $problems[] = 'MAIL_IMPORT_AUTH_MODE muss authserv oder dkim sein.';
+        } elseif ($mode !== 'verified_sender') {
+            $problems[] = 'MAIL_IMPORT_AUTH_MODE muss authserv, dkim oder verified_sender sein.';
         }
 
         return $problems === [] ? null : implode(' ', $problems);
@@ -192,9 +192,10 @@ class IncomingMailImporter
         $raw = $this->mailbox->rawHeaders($uid);
         $size = (int) ($headers->Size ?? 0);
         $validSize = $size > 0 && $size <= MailContentReader::MAX_MAIL_BYTES;
+        $mode = config('mail_import.auth_mode', 'authserv');
         $user = null;
         $readBody = null;
-        if ($validSize && config('mail_import.auth_mode') === 'dkim') {
+        if ($validSize && $mode === 'dkim') {
             $from = $this->senders->fromAddress($headers, $raw);
             $user = $from ? $this->identities->verifiedUser($from) : null;
             if ($user) {
@@ -206,8 +207,13 @@ class IncomingMailImporter
         $subject = mb_scrub(mb_decode_mimeheader((string) ($headers->subject ?? '')), 'UTF-8');
         $record->fill(['sender_email' => $sender, 'subject' => Str::limit($subject, 230, ''), 'user_id' => $user?->id]);
         if (! $user) {
-            $record->update(['status' => 'blocked', 'notes' => 'Absenderauthentifizierung oder Adressbestätigung fehlt.']);
-            if (config('mail_import.auth_mode') === 'dkim') {
+            $reason = $mode === 'verified_sender'
+                ? 'Die Von-Adresse muss genau einem bestätigten Reisekonto zugeordnet sein.'
+                : 'Absenderauthentifizierung oder Adressbestätigung fehlt.';
+            $record->update(['status' => 'blocked', 'notes' => $reason]);
+            if ($mode === 'verified_sender') {
+                $this->logger->info($reason, ['imported_mail_id' => $record->id]);
+            } elseif ($mode === 'dkim') {
                 $this->logger->info('Mail zurückgehalten. DKIM-Signatur, signierten Empfänger und bestätigte Absenderadresse prüfen.', ['imported_mail_id' => $record->id]);
             }
 

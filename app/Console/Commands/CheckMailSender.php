@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\DkimMailVerifier;
+use App\Services\EmailIdentity;
 use App\Services\TrustedMailSender;
 use Illuminate\Console\Command;
 
@@ -12,9 +13,10 @@ class CheckMailSender extends Command
 
     protected $description = 'Absenderprüfung einer lokalen Beispielmail ohne Import oder AI-Aufruf testen';
 
-    public function handle(TrustedMailSender $sender): int
+    public function handle(TrustedMailSender $sender, EmailIdentity $identities): int
     {
-        if (config('mail_import.auth_mode') === 'dkim' && ($problem = DkimMailVerifier::configurationProblem()) !== null) {
+        $mode = config('mail_import.auth_mode', 'authserv');
+        if ($mode === 'dkim' && ($problem = DkimMailVerifier::configurationProblem()) !== null) {
             $this->error($problem);
 
             return self::FAILURE;
@@ -33,7 +35,18 @@ class CheckMailSender extends Command
         $content = file_get_contents($path);
         [$header, $body] = array_pad(preg_split('/\r?\n\r?\n/', $content, 2), 2, '');
         $parsed = imap_rfc822_parse_headers($header);
-        $accepted = $parsed && $sender->address($parsed, $header, fn () => $body) !== null;
+        $from = $parsed ? $sender->address($parsed, $header, fn () => $body) : null;
+        if ($mode === 'verified_sender') {
+            if ($from === null || ! $identities->verifiedUser($from)) {
+                $this->error('Die Von-Adresse muss genau einem bestätigten Reisekonto zugeordnet sein.');
+
+                return self::FAILURE;
+            }
+            $this->info('Von-Adresse einem bestätigten Reisekonto zugeordnet.');
+
+            return self::SUCCESS;
+        }
+        $accepted = $from !== null;
         $this->line($accepted ? 'Absenderauthentifizierung akzeptiert. Adressbesitz wird beim Import separat geprüft.' : 'Absenderauthentifizierung abgelehnt.');
 
         return $accepted ? self::SUCCESS : self::FAILURE;
