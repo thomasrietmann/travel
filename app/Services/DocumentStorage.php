@@ -16,10 +16,13 @@ class DocumentStorage
 {
     private array $written = [];
 
+    private int $transactionDepth = 0;
+
     /** Roll back newly written files when their database transaction fails. */
     public function transaction(callable $callback): mixed
     {
         $start = count($this->written);
+        $this->transactionDepth++;
         try {
             return DB::transaction($callback);
         } catch (Throwable $exception) {
@@ -33,7 +36,9 @@ class DocumentStorage
             }
             throw $exception;
         } finally {
-            $this->written = array_slice($this->written, 0, $start);
+            if (--$this->transactionDepth === 0) {
+                $this->written = array_slice($this->written, 0, $start);
+            }
         }
     }
 
@@ -97,6 +102,47 @@ class DocumentStorage
     public function locate(string $path): ?string
     {
         return $this->paths($path)[0] ?? null;
+    }
+
+    public function locateVerified(string $path, string $expectedHash): ?string
+    {
+        foreach ($this->paths($path) as $location) {
+            if (is_readable($location) && hash_equals($expectedHash, $this->checksum($location))) {
+                return $location;
+            }
+        }
+
+        return null;
+    }
+
+    /** Confirmed documents resolve a logical path. Preserve the verified bytes under an unambiguous private path. */
+    public function retainVerified(string $path, string $location, string $expectedHash): string
+    {
+        $copies = $this->paths($path);
+        if (count($copies) === 1 && realpath(Storage::disk('local')->path($path)) === $location) {
+            return $path;
+        }
+
+        $contents = file_get_contents($location);
+        if ($contents === false || ! hash_equals($expectedHash, hash('sha256', $contents))) {
+            throw new RuntimeException('Der Beleg hat sich während der Übernahme geändert.');
+        }
+        $newPath = dirname($path).'/'.Str::random(40).'.'.pathinfo($path, PATHINFO_EXTENSION);
+        $this->writePrivate($newPath, $contents);
+        $this->scheduleVerifiedDeletion($path, $expectedHash);
+
+        return $newPath;
+    }
+
+    public function scheduleVerifiedDeletion(string $path, string $expectedHash): void
+    {
+        // The cleanup job removes all copies of a logical path. Preserve conflicting copies for reconciliation.
+        foreach ($this->paths($path) as $location) {
+            if (! is_readable($location) || ! hash_equals($expectedHash, $this->checksum($location))) {
+                return;
+            }
+        }
+        $this->scheduleDeletion($path);
     }
 
     public function checksum(string $absolutePath): string

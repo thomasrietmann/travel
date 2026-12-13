@@ -28,6 +28,21 @@
             <section class="min-w-0 rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
                 <h2 class="text-lg font-semibold">Originalbeleg</h2>
                 @foreach ($draft->files as $file)
+                    @unless ($verifiedPaths->has($file->id))
+                        <div class="my-3 space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm">
+                            <p><strong>{{ $file->name }}</strong> · Keine Kopie mit passender Prüfsumme gefunden.</p>
+                            @if (($trip || $choice === 'new') && $draft->status !== 'processing')
+                                <label class="block">Originaldatei erneut auswählen
+                                    <input type="file" name="original_files[{{ $file->id }}]" form="confirm-import" accept="{{ $file->mime_type }}" class="mt-1 block w-full">
+                                </label>
+                                @if ($draft->canUseMailTextFor($file))
+                                    <label class="flex items-baseline gap-2"><input type="checkbox" name="mail_text_for_file" value="{{ $file->id }}" form="confirm-import" @checked((string) old('mail_text_for_file') === (string) $file->id)>
+                                        Gespeicherten Mailtext als PDF-Ersatzbeleg übernehmen</label>
+                                @endif
+                            @endif
+                        </div>
+                        @continue
+                    @endunless
                     @php($url = route('imports.file', [$draft, $file]))
                     <a class="my-3 block break-words text-sm underline" href="{{ $url }}" target="_blank" rel="noopener">{{ $file->name }} öffnen</a>
                     @if ($file->mime_type === 'application/pdf')
@@ -83,7 +98,7 @@
                         @endif
                     </section>
                     @if ($trip || $choice === 'new')
-                        <form method="POST" action="{{ route('imports.confirm', $draft) }}" data-import-review class="space-y-4 rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+                        <form id="confirm-import" method="POST" enctype="multipart/form-data" action="{{ route('imports.confirm', $draft) }}" data-import-review class="space-y-4 rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
                             @csrf
                             <input type="hidden" name="trip_choice" value="{{ $choice }}">
                             @if ($choice === 'new')
@@ -114,7 +129,7 @@
                                 @endforeach
                             </fieldset>
                             @include('imports.fields')
-                            @if ($matches->isNotEmpty() && ! $target)
+                            @if (($matches->isNotEmpty() || $errors->has('separate_booking')) && ! $target)
                                 <label class="block text-sm" data-new-booking><input type="checkbox" name="separate_booking" value="1" @checked(old('separate_booking'))> Trotz des Treffers eine separate Buchung anlegen</label>
                             @endif
                             <button class="rounded-md bg-slate-950 px-4 py-2.5 text-sm font-medium text-white">Beleg übernehmen</button>

@@ -90,7 +90,8 @@ class BookingImportController extends Controller
         $choice = $draft->source === 'web' ? $draft->trip_id : $request->query('trip_choice', $suggested);
         $choice = is_scalar($choice) ? (string) $choice : '';
         $trip = $trips->find($choice);
-        $matches = $trip ? $service->matchingBookings($trip, $draft) : collect();
+        $verifiedPaths = $service->verifiedFilePaths($draft);
+        $matches = $trip ? $service->matchingBookings($trip, $draft, $verifiedPaths) : collect();
         $bookings = $trip ? $trip->bookings->sortBy('title') : collect();
         $target = $bookings->firstWhere('id', $request->integer('target_id'));
         $fields = BookingData::forReview($data);
@@ -110,14 +111,14 @@ class BookingImportController extends Controller
             }
         }
 
-        return view('imports.show', compact('draft', 'trips', 'candidates', 'newTrip', 'choice', 'trip', 'matches', 'bookings', 'target', 'fields'));
+        return view('imports.show', compact('draft', 'trips', 'candidates', 'newTrip', 'choice', 'trip', 'verifiedPaths', 'matches', 'bookings', 'target', 'fields'));
     }
 
     public function file(Request $request, int $import, int $file, DocumentStorage $storage): BinaryFileResponse
     {
         $draft = BookingImport::forUser($request->user())->findOrFail($import);
         $source = $draft->files()->whereNotNull('file_path')->findOrFail($file);
-        $path = $storage->locate($source->file_path);
+        $path = $storage->locateVerified($source->file_path, $source->content_hash);
         abort_unless($path && in_array($source->mime_type, ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], true), 404);
 
         return response()->file($path, ['Content-Type' => $source->mime_type, 'Content-Disposition' => 'inline']);
@@ -138,6 +139,9 @@ class BookingImportController extends Controller
                 'target_id' => ['required_if:mode,update,attach', 'nullable', 'integer'],
                 'target_version' => ['required_if:mode,update,attach', 'nullable', 'string', 'size:64'],
                 'separate_booking' => ['sometimes', 'boolean'], 'apply_segments' => ['sometimes', 'boolean'],
+                'mail_text_for_file' => ['nullable', 'integer', 'min:1'],
+                'original_files' => ['sometimes', 'array', 'max:6'],
+                'original_files.*' => ['nullable', 'file', 'max:10240'],
             ];
             if (in_array($request->input('mode'), ['new', 'update'], true)) {
                 $rules += BookingData::rules();

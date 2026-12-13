@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Booking;
 use App\Models\BookingImport;
+use App\Models\BookingImportFile;
 use App\Models\Document;
 use App\Models\ImportedMail;
 use App\Models\Trip;
@@ -57,7 +58,7 @@ class BookingImports
             $draft->update(['status' => 'processing']);
             try {
                 $source = $draft->files()->firstOrFail();
-                $path = $this->storage->locate($source->file_path);
+                $path = $this->storage->locateVerified($source->file_path, $source->content_hash);
                 if (! $path) {
                     throw new RuntimeException('Beleg fehlt.');
                 }
@@ -127,7 +128,14 @@ class BookingImports
         }
     }
 
-    public function matchingBookings(Trip $trip, BookingImport $draft): Collection
+    public function verifiedFilePaths(BookingImport $draft): Collection
+    {
+        return $draft->files->whereNotNull('file_path')->mapWithKeys(fn (BookingImportFile $file) => [
+            $file->id => $this->storage->locateVerified($file->file_path, $file->content_hash),
+        ])->filter();
+    }
+
+    public function matchingBookings(Trip $trip, BookingImport $draft, ?Collection $verifiedPaths = null): Collection
     {
         $data = BookingData::forReview($draft->extracted ?? []);
         $hashes = $draft->files->pluck('content_hash');
@@ -135,10 +143,8 @@ class BookingImports
             ->whereHas('files', fn ($q) => $q->whereIn('content_hash', $hashes))->pluck('booking_id');
         // Older manually uploaded documents have no stored hash. Only read their bytes when the sizes match.
         $sizes = [];
-        foreach ($draft->files->whereNotNull('file_path') as $file) {
-            if ($path = $this->storage->locate($file->file_path)) {
-                $sizes[filesize($path)] = true;
-            }
+        foreach ($verifiedPaths ?? $this->verifiedFilePaths($draft) as $path) {
+            $sizes[filesize($path)] = true;
         }
         foreach ($trip->documents()->whereNotNull('booking_id')->whereNotIn('booking_id', $previous)->get(['booking_id', 'file_path']) as $document) {
             $path = $this->storage->locate($document->file_path);
@@ -202,6 +208,7 @@ class BookingImports
                     throw ValidationException::withMessages(['target_id' => 'Die Buchung wurde inzwischen geändert. Lade die Vorschau neu und vergleiche die Angaben.']);
                 }
             }
+            $this->restoreUploadedOriginals($draft, $values['original_files'] ?? []);
             if ($mode === 'new' && empty($values['separate_booking']) && $this->matchingBookings($trip, $draft)->isNotEmpty()) {
                 throw ValidationException::withMessages(['separate_booking' => 'Es gibt eine passende Buchung. Bitte vergleiche sie oder bestätige ausdrücklich eine weitere Buchung.']);
             }
@@ -211,7 +218,7 @@ class BookingImports
             } elseif ($mode === 'update') {
                 $booking->updateWithItinerary($fields);
             }
-            $attached = $this->confirmFiles($draft, $trip, $booking);
+            $attached = $this->confirmFiles($draft, $trip, $booking, (int) ($values['mail_text_for_file'] ?? 0));
             if ($booking && ($automatic || ! empty($values['apply_segments'])) && in_array($mode, ['new', 'update'], true)) {
                 app(BookingFlightImporter::class)->remember($booking, $data, $attached, apply: ! $automatic);
             }
@@ -237,7 +244,28 @@ class BookingImports
         });
     }
 
-    private function addFile(BookingImport $draft, string $name, string $mime, string $contents): void
+    private function restoreUploadedOriginals(BookingImport $draft, array $uploads): void
+    {
+        foreach (array_filter($uploads) as $id => $upload) {
+            $file = $draft->files->find($id);
+            $contents = $upload->get();
+            if (! $file || ! is_string($contents) || ! hash_equals($file->content_hash, hash('sha256', $contents))) {
+                throw ValidationException::withMessages(['original_files' => 'Die ausgewählte Datei stimmt nicht mit dem gespeicherten Original überein. Bitte wähle die ursprüngliche Datei.']);
+            }
+            if (! $file->file_path || ! $this->storage->locateVerified($file->file_path, $file->content_hash)) {
+                $file->update(['file_path' => $this->storeImportFile($draft, $file->mime_type, $contents)]);
+            }
+        }
+    }
+
+    private function addFile(BookingImport $draft, string $name, string $mime, string $contents): BookingImportFile
+    {
+        return $draft->files()->create(['name' => Str::limit(basename($name), 235, ''),
+            'file_path' => $this->storeImportFile($draft, $mime, $contents),
+            'mime_type' => $mime, 'content_hash' => hash('sha256', $contents)]);
+    }
+
+    private function storeImportFile(BookingImport $draft, string $mime, string $contents): string
     {
         $extension = match ($mime) {
             'application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp',
@@ -245,11 +273,11 @@ class BookingImports
         };
         $path = 'documents/imports/'.$draft->id.'/'.Str::random(40).'.'.$extension;
         $this->storage->writePrivate($path, $contents);
-        $draft->files()->create(['name' => Str::limit(basename($name), 235, ''), 'file_path' => $path,
-            'mime_type' => $mime, 'content_hash' => hash('sha256', $contents)]);
+
+        return $path;
     }
 
-    private function confirmFiles(BookingImport $draft, Trip $trip, ?Booking $booking): Collection
+    private function confirmFiles(BookingImport $draft, Trip $trip, ?Booking $booking, int $mailTextForFile): Collection
     {
         $known = [];
         foreach ($booking?->documents ?? [] as $document) {
@@ -261,16 +289,26 @@ class BookingImports
         $attached = collect();
         $data = $draft->extracted ?? [];
         foreach ($draft->files as $file) {
-            $location = $this->storage->locate($file->file_path);
-            if (! $location || ! hash_equals($file->content_hash, $this->storage->checksum($location))) {
-                throw ValidationException::withMessages(['files' => 'Der Originalbeleg fehlt oder hat sich geändert. Bitte den Beleg erneut hinzufügen.']);
+            $location = $file->file_path ? $this->storage->locateVerified($file->file_path, $file->content_hash) : null;
+            $title = $draft->files->count() === 1 ? (Str::limit(BookingData::clean($data['document_title'] ?? ''), 250, '') ?: $file->name) : $file->name;
+            $type = in_array($data['document_type'] ?? '', Document::TYPES, true) ? $data['document_type'] : 'confirmation';
+            if (! $location && $mailTextForFile === $file->id && $draft->canUseMailTextFor($file)) {
+                // Keep the original name and digest. The traveller explicitly chose a different document.
+                $file->update(['file_path' => null]);
+                $title = 'Kopie des weitergeleiteten Mailtexts.pdf';
+                $type = 'other';
+                $file = $this->addFile($draft, $title, 'application/pdf', app(MailPdfRenderer::class)->render($draft->title, $draft->source_text));
+                $location = $this->storage->locateVerified($file->file_path, $file->content_hash);
+            }
+            if (! $location) {
+                throw ValidationException::withMessages(['files' => 'Für «'.$file->name.'» fehlt eine Datei mit der gespeicherten Prüfsumme. Bitte prüfe die Auswahl beim Originalbeleg.']);
             }
             if (isset($known[$file->content_hash])) {
-                $this->storage->scheduleDeletion($file->file_path);
+                $this->storage->scheduleVerifiedDeletion($file->file_path, $file->content_hash);
             } else {
-                $attached->push($trip->documents()->create(['booking_id' => $booking?->id, 'file_path' => $file->file_path,
-                    'title' => $draft->files->count() === 1 ? (Str::limit(BookingData::clean($data['document_title'] ?? ''), 250, '') ?: $file->name) : $file->name,
-                    'document_type' => in_array($data['document_type'] ?? '', Document::TYPES, true) ? $data['document_type'] : 'confirmation']));
+                $documentPath = $this->storage->retainVerified($file->file_path, $location, $file->content_hash);
+                $attached->push($trip->documents()->create(['booking_id' => $booking?->id, 'file_path' => $documentPath,
+                    'title' => $title, 'document_type' => $type]));
                 $known[$file->content_hash] = true;
             }
             $file->update(['file_path' => null]);

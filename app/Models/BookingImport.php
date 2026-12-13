@@ -21,6 +21,15 @@ class BookingImport extends Model
         return $this->hasMany(BookingImportFile::class);
     }
 
+    public function canUseMailTextFor(BookingImportFile $file): bool
+    {
+        // Older drafts used this name for a rendered message, but an attachment can share it.
+        return $this->source === 'mail' && $this->status === 'review' && filled($this->source_text)
+            && $file->booking_import_id === $this->id && $file->mime_type === 'application/pdf'
+            && $file->name === 'Weitergeleitete E-Mail.pdf'
+            && $this->files->where('mime_type', 'application/pdf')->count() === 1;
+    }
+
     public function trip(): BelongsTo
     {
         return $this->belongsTo(Trip::class);
