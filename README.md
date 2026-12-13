@@ -73,7 +73,7 @@ TripControl veranlasst die Sitzungslöschung unmittelbar nach Erfolg oder Fehler
 
 ## AI- und Mailimport
 
-Ein gesetzter `OPENAI_API_KEY` aktiviert die Belegerkennung. Auf der Reiseseite lassen sich bis zu drei Dateien à 10 MiB zur Prüfung einlesen. «Manuell erfassen» und «Nur als Dokument ablegen» stehen unabhängig davon zur Verfügung. Webbelege und angenommene Weiterleitungen erscheinen im persönlichen Belegeingang. Dort lassen sich Original, Daten, Gesamtpreis und Anzahlung prüfen. Bei überlappenden Reisen wählt der Absender die Zielreise. «Beleg übernehmen» speichert die geprüfte Buchung, aktualisiert eine gewählte Buchung, hängt den Beleg an oder legt ihn als Reisedokument ab.
+Ein gesetzter `OPENAI_API_KEY` aktiviert die Belegerkennung. Auf der Reiseseite lassen sich bis zu drei Dateien à 10 MiB zur Prüfung einlesen. «Manuell erfassen» und «Nur als Dokument ablegen» stehen unabhängig davon zur Verfügung. Webbelege und angenommene Weiterleitungen erscheinen im persönlichen Belegeingang. Bei direkt erfassten Buchungen führt «Zur Buchung» in die Reise. Bei offenen Entwürfen lassen sich Original, Buchungsdaten und Anzahlung prüfen und mit «Beleg übernehmen» speichern.
 
 Neue AI- und Mailimporte lesen Flugteilstrecken im gleichen Auswertungsschritt mit aus. Wer die vorgeschlagenen Strecken bei «Beleg übernehmen» bestätigt, übernimmt Hinflug, Rückflug und Umstiege mit lokalen Abflug-/Ankunftsdaten, Uhrzeiten und IANA-Zeitzonen in den Tagesplan. Bei bestehenden Flugbuchungen unter **Buchung bearbeiten → Flugstrecken im Tagesplan** oder **Ohne Tageszuordnung** die Aktion **Flugstrecken aus Dokumenten lesen** verwenden. Als Grundlage dienen die bei dieser Buchung hinterlegten PDFs oder Bilder.
 
@@ -83,11 +83,13 @@ Für die Zuordnung muss die Von-Adresse der Weiterleitung eindeutig zu einem Rei
 
 Auch **Als Anhang weiterleiten** wird für eingebettete Originalmails (`message/rfc822`) unterstützt. Der Belegeingang übernimmt den lesbaren Buchungstext sowie unterstützte PDF-, JPEG-, PNG- und WebP-Belege aus der Weiterleitung.
 
-Der Mailimport sendet Betreff, bis zu 12’000 Zeichen Mailtext und die unterstützten PDF- und Bildbelege gemeinsam an die OpenAI Responses API. PDFs werden direkt als Dateidaten übergeben. TripControl fordert strukturierte Buchungsdaten mit `store=false` an. Das Modell ist über `OPENAI_BOOKING_MODEL` wählbar. TripControl vergleicht die erkannten Buchungsdaten lokal mit den bearbeitbaren Reisen. Fehlt ein passender Zeitraum oder kommen mehrere Reisen infrage, wählt der Benutzer die Zielreise im Belegeingang. [Dateieingaben](https://developers.openai.com/api/docs/guides/file-inputs) · [Strukturierte Ausgaben](https://developers.openai.com/api/docs/guides/structured-outputs)
+Der Mailimport sendet Betreff, bis zu 12’000 Zeichen Mailtext und die unterstützten PDF- und Bildbelege gemeinsam an die OpenAI Responses API. PDFs werden direkt als Dateidaten übergeben. TripControl fordert strukturierte Buchungsdaten mit `store=false` an. Das Modell ist über `OPENAI_BOOKING_MODEL` wählbar. [Dateieingaben](https://developers.openai.com/api/docs/guides/file-inputs) · [Strukturierte Ausgaben](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+Bei einer vollständigen Buchung vergleicht TripControl den erkannten Buchungszeitraum mit den Reisen des Absenders, einschliesslich Freigaben. Überlappt genau eine Reise und deckt sie den gesamten Zeitraum ab, erfasst TripControl die Buchung mit Originalbeleg direkt, sofern der Absender die Reise bearbeiten darf. Ohne Überschneidung legt TripControl für diesen Zeitraum eine eigene Reise an. Bei unklaren Daten, teilweisen oder mehrfachen Überschneidungen, fehlenden Schreibrechten oder einem möglichen Buchungsduplikat bleibt der Beleg zur Prüfung im Eingang. Reine Reisedokumente prüft der Absender ebenfalls dort. Bei direkt erfassten Flügen stehen die gelesenen Strecken für die spätere Übernahme in den Tagesplan bereit.
 
 `MAIL_IMPORT_ENABLED=true` aktiviert den Mailimport. Standardmässig prüft `MAIL_IMPORT_AUTH_MODE=authserv` das DMARC-Ergebnis des bestätigten Empfangsservers. Alternativ prüft `dkim` die Weiterleitung anhand ihrer DKIM-Signatur. Dafür die Importadresse beim Weiterleiten ins **An** oder **Cc** setzen. TripControl prüft den öffentlichen DNS-Schlüssel der Absenderdomain, den signierten Empfänger, den vorhandenen Betreff und den vollständigen Nachrichteninhalt.
 
-Mit `MAIL_IMPORT_AUTH_MODE=verified_sender` genügt die bestätigte Von-Adresse der äusseren Nachricht. Das funktioniert ohne DKIM und ohne Freigabe eines Empfangsservers. Die Von-Adresse lässt sich fälschen. Auch eine solche Nachricht kann das KI-Tageskontingent des zugeordneten Kontos beanspruchen und einen privaten Prüfentwurf erzeugen. Erst «Beleg übernehmen» speichert den Beleg in der Reise. [Betriebsmodus wählen und aktivieren](DEPLOY_METANET.md#7-mailimport-separat-freigeben)
+Mit `MAIL_IMPORT_AUTH_MODE=verified_sender` genügt die bestätigte Von-Adresse der äusseren Nachricht. Das funktioniert ohne DKIM und ohne Freigabe eines Empfangsservers. Die Von-Adresse lässt sich fälschen. Auch eine solche Nachricht kann das KI-Tageskontingent des zugeordneten Kontos beanspruchen und automatisch Reisen, Buchungen und Dokumente anlegen. Bei einer geteilten Reise werden direkt erfasste Belege für deren berechtigte Teilnehmer sichtbar. [Betriebsmodus wählen und aktivieren](DEPLOY_METANET.md#7-mailimport-separat-freigeben)
 
 ```bash
 php artisan mail:import --limit=1
@@ -96,7 +98,7 @@ php artisan mail:retry ID
 
 Fehlerhafte Mails bleiben ungelesen. Nach der Fehlerkorrektur kann ein Administrator sie unter **E-Mail-Import → Erneut freigeben** für einen weiteren Abruf vormerken. Bei erreichtem KI-Tageslimit läuft die Prüfung ab dem nächsten Kalendertag automatisch weiter.
 
-TripControl erkennt bekannte Postfach-UIDs. Für neue Importe mit eindeutiger Message-ID erkennt es auch eine erneute Zustellung unter anderer UID anhand von Konto, Absender, Betreff, Mailtext und Anhängen. Eine geänderte Bestätigung mit derselben Message-ID erhält einen eigenen Prüfentwurf. Für frühere Importe gelten die bereits gespeicherten UIDs und historischen Message-ID-Einträge. Neue Mail-PDFs stellen den Mailinhalt als Text dar.
+TripControl erkennt bekannte Postfach-UIDs. Für neue Importe mit eindeutiger Message-ID erkennt es auch eine erneute Zustellung unter anderer UID anhand von Konto, Absender, Betreff, Mailtext und Anhängen. Eine geänderte Bestätigung mit derselben Message-ID durchläuft erneut den Import. Für frühere Importe gelten die bereits gespeicherten UIDs und historischen Message-ID-Einträge. Neue Mail-PDFs stellen den Mailinhalt als Text dar.
 
 ## Betrieb
 

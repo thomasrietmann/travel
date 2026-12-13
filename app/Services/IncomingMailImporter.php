@@ -78,7 +78,7 @@ class IncomingMailImporter
 
         return $this->lock->run('mail-import-service', function () use ($limit): array {
             $this->mailbox->open();
-            $stats = ['imported' => 0, 'ignored' => 0, 'failed' => 0, 'deferred' => 0];
+            $stats = ['imported' => 0, 'booked' => 0, 'ignored' => 0, 'failed' => 0, 'deferred' => 0];
             try {
                 $uids = $this->mailbox->matchingUids();
                 if ($uids === []) {
@@ -105,7 +105,11 @@ class IncomingMailImporter
                         $this->logger->error('Mail konnte nicht verarbeitet werden.', ['message_uid' => $uid, 'exception_class' => $exception::class]);
                         $result = 'failed';
                     }
+                    if ($result === 'booked') {
+                        $stats['booked']++;
+                    }
                     $stats[match ($result) {
+                        'booked' => 'imported',
                         'duplicate' => 'ignored',
                         'budget_wait' => 'deferred',
                         default => $result,
@@ -172,7 +176,11 @@ class IncomingMailImporter
             // A lost commit acknowledgement must never turn committed data into a retry.
             $status = $record->fresh()?->status;
             if (in_array($status, self::FINAL_STATUSES, true)) {
-                return $status === 'duplicate' ? 'duplicate' : 'imported';
+                return match ($status) {
+                    'duplicate' => 'duplicate',
+                    'imported' => 'booked',
+                    default => 'imported',
+                };
             }
             $record->update(['status' => 'failed', 'notes' => 'Verarbeitung fehlgeschlagen; Wiederholung möglich.', 'processed_at' => now()]);
             $this->logger->error('Mailverarbeitung fehlgeschlagen.', ['imported_mail_id' => $record->id, 'exception_class' => $exception::class]);
@@ -247,10 +255,12 @@ class IncomingMailImporter
             }
         }
         $data = $this->extractor->extract($user, $record->subject, $mail['body'], $mail['attachments']);
-        $this->drafts->mail($user, $record, $mail, $data, $key);
-        $this->logger->info('Mail zur Prüfung gespeichert.', ['imported_mail_id' => $record->id, 'user_id' => $user->id]);
+        $draft = $this->drafts->mail($user, $record, $mail, $data, $key);
+        $booked = $draft->status === 'confirmed';
+        $this->logger->info($booked ? 'Buchung mit Beleg erfasst.' : 'Mail zur Prüfung gespeichert.',
+            ['imported_mail_id' => $record->id, 'user_id' => $user->id]);
 
-        return 'imported';
+        return $booked ? 'booked' : 'imported';
     }
 
     private function messageId(string $headers): ?string

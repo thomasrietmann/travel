@@ -50,7 +50,7 @@ class BookingFlightImporter
     }
 
     /** Reuse the first import response for every attached source document. */
-    public function remember(Booking $booking, array $data, ?iterable $documents = null): void
+    public function remember(Booking $booking, array $data, ?iterable $documents = null, bool $apply = true): void
     {
         if ($booking->category !== 'flight' || ! array_key_exists('flight_segments', $data)) {
             return;
@@ -65,7 +65,9 @@ class BookingFlightImporter
                 ['document_id' => $document->id, 'document_path' => $document->file_path,
                     'status' => 'extracted', 'segments' => $data['flight_segments']],
             );
-            $this->apply($booking, $record);
+            if ($apply) {
+                $this->apply($booking, $record);
+            }
         }
     }
 

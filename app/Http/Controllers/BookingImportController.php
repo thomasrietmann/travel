@@ -11,6 +11,7 @@ use App\Services\BookingData;
 use App\Services\BookingImports;
 use App\Services\DocumentStorage;
 use App\Services\IncomingMailImporter;
+use App\Services\MailTripMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -73,7 +74,7 @@ class BookingImportController extends Controller
         return redirect()->route('imports.index')->with('import_results', $results);
     }
 
-    public function show(Request $request, int $import, BookingImports $service): View
+    public function show(Request $request, int $import, BookingImports $service, MailTripMatcher $matcher): View
     {
         $user = $request->user();
         $draft = BookingImport::forUser($user)->with(['files', 'trip'])->findOrFail($import);
@@ -83,14 +84,24 @@ class BookingImportController extends Controller
 
         $data = $draft->extracted ?? [];
         $trips = Trip::editableBy($user)->orderBy('title')->get();
-        $candidates = $draft->source === 'mail' ? $service->candidateTrips($user, $data) : collect();
-        $choice = $draft->source === 'web' ? $draft->trip_id : $request->query('trip_choice', $candidates->count() === 1 ? $candidates->first()->id : null);
+        $candidates = $draft->source === 'mail' ? $matcher->candidateTrips($user, $data) : collect();
+        $newTrip = $draft->source === 'mail' && $candidates->isEmpty() ? ($matcher->automaticChoice($user, $data) ?? []) : [];
+        $suggested = $candidates->count() === 1 ? $candidates->first()->id : ($newTrip['trip_choice'] ?? null);
+        $choice = $draft->source === 'web' ? $draft->trip_id : $request->query('trip_choice', $suggested);
         $choice = is_scalar($choice) ? (string) $choice : '';
         $trip = $trips->find($choice);
         $matches = $trip ? $service->matchingBookings($trip, $draft) : collect();
         $bookings = $trip ? $trip->bookings->sortBy('title') : collect();
         $target = $bookings->firstWhere('id', $request->integer('target_id'));
         $fields = BookingData::forReview($data);
+        if ($choice === 'new') {
+            $newTrip += [
+                'new_trip_title' => $data['trip_title'] ?? null, 'new_trip_destination' => $data['trip_destination'] ?? null,
+                'new_trip_type' => ($data['trip_type'] ?? null) ?: 'other',
+                'new_trip_start' => ($data['trip_start_date'] ?? null) ?: $fields['start_date'],
+                'new_trip_end' => ($data['trip_end_date'] ?? null) ?: $fields['end_date'],
+            ];
+        }
         if ($target) {
             foreach ($fields as $key => $value) {
                 if ($value === null) {
@@ -99,7 +110,7 @@ class BookingImportController extends Controller
             }
         }
 
-        return view('imports.show', compact('draft', 'trips', 'candidates', 'choice', 'trip', 'matches', 'bookings', 'target', 'fields'));
+        return view('imports.show', compact('draft', 'trips', 'candidates', 'newTrip', 'choice', 'trip', 'matches', 'bookings', 'target', 'fields'));
     }
 
     public function file(Request $request, int $import, int $file, DocumentStorage $storage): BinaryFileResponse
@@ -134,22 +145,26 @@ class BookingImportController extends Controller
                     $request->merge(['deposit_amount' => null]);
                 }
             }
-            $values = $request->validate($rules, [
-                'required' => 'Bitte diese Angabe prüfen und ergänzen.',
-                'end_date.after_or_equal' => 'Das Ende liegt vor dem Beginn.',
-                'deposit_amount.lt' => 'Die Anzahlung muss kleiner als der Gesamtpreis sein.',
-                'new_trip_title.required_if' => 'Gib der neuen Reise einen Titel.',
-            ]);
             try {
+                $values = $request->validate($rules, [
+                    'required' => 'Bitte diese Angabe prüfen und ergänzen.',
+                    'end_date.after_or_equal' => 'Das Ende liegt vor dem Beginn.',
+                    'deposit_amount.lt' => 'Die Anzahlung muss kleiner als der Gesamtpreis sein.',
+                    'new_trip_title.required_if' => 'Gib der neuen Reise einen Titel.',
+                ]);
                 $draft = $service->confirm($request->user(), $draft, $values);
             } catch (ValidationException $error) {
-                if (! isset($error->errors()['target_id'])) {
-                    throw $error;
+                // The embedded PDF may be the last GET in this session.
+                $url = route('imports.show', [$draft,
+                    'trip_choice' => $request->input('trip_choice') === 'new' ? 'new' : ($request->integer('trip_choice') ?: null),
+                    'target_id' => $request->integer('target_id') ?: null,
+                ]);
+                if (isset($values) && isset($error->errors()['target_id'])) {
+                    // Reload the latest booking data and version after a stale comparison.
+                    return redirect()->to($url)->withErrors($error->errors());
                 }
 
-                // Rebuild a stale comparison from the latest booking, including its version.
-                return redirect()->route('imports.show', [$draft, 'trip_choice' => $values['trip_choice'] ?? null, 'target_id' => $values['target_id']])
-                    ->withErrors($error->errors());
+                throw $error->redirectTo($url);
             }
         }
         if (! $draft->trip || ! $request->user()->can('view', $draft->trip)) {

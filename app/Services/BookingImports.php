@@ -11,6 +11,7 @@ use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -18,7 +19,11 @@ use Throwable;
 
 class BookingImports
 {
-    public function __construct(private readonly DocumentStorage $storage, private readonly ProcessLock $lock) {}
+    public function __construct(
+        private readonly DocumentStorage $storage,
+        private readonly ProcessLock $lock,
+        private readonly MailTripMatcher $trips,
+    ) {}
 
     public function stageUpload(User $user, Trip $trip, UploadedFile $file): BookingImport
     {
@@ -67,12 +72,11 @@ class BookingImports
         });
     }
 
-    public function mail(User $user, ImportedMail $mail, array $message, array $data, ?string $deliveryKey = null): void
+    public function mail(User $user, ImportedMail $mail, array $message, array $data, ?string $deliveryKey = null): BookingImport
     {
-        $this->storage->transaction(function () use ($user, $mail, $message, $data, $deliveryKey) {
-            $candidates = $this->candidateTrips($user, $data);
+        return $this->storage->transaction(function () use ($user, $mail, $message, $data, $deliveryKey) {
             $draft = BookingImport::create([
-                'user_id' => $user->id, 'trip_id' => $candidates->count() === 1 ? $candidates->first()->id : null,
+                'user_id' => $user->id,
                 'imported_mail_id' => $mail->id, 'source' => 'mail', 'status' => 'review',
                 'upload_key' => $deliveryKey,
                 'title' => $mail->subject ?: 'Weitergeleitete E-Mail', 'source_text' => Str::limit($message['body'], 12000, ''), 'extracted' => $data,
@@ -83,27 +87,44 @@ class BookingImports
             if (! collect($message['attachments'])->contains('mime_type', 'application/pdf')) {
                 $this->addFile($draft, 'Weitergeleitete E-Mail.pdf', 'application/pdf', app(MailPdfRenderer::class)->render($mail->subject ?? '', $message['body']));
             }
+            $confirmed = $this->autoConfirmMail($user, $draft, $data);
+            if ($confirmed !== null) {
+                return $confirmed;
+            }
+
+            $candidates = $this->trips->candidateTrips($user, $data);
+            if ($candidates->count() === 1) {
+                $draft->update(['trip_id' => $candidates->first()->id]);
+            }
             $mail->update(['status' => 'review', 'trip_id' => $draft->trip_id, 'notes' => null, 'processed_at' => now()]);
+
+            return $draft;
         });
     }
 
-    public function candidateTrips(User $user, array $data): Collection
+    private function autoConfirmMail(User $user, BookingImport $draft, array $data): ?BookingImport
     {
-        $start = BookingData::date($data['start_date'] ?? '');
-        $end = BookingData::date($data['end_date'] ?? '');
-        if (! $start && ! $end) {
-            $start = BookingData::date($data['trip_start_date'] ?? '');
-            $end = BookingData::date($data['trip_end_date'] ?? '');
+        $fields = BookingData::forReview($data);
+        if (($data['create_booking'] ?? null) !== true
+            || ($fields['deposit_amount'] !== null && $fields['payment_status'] !== 'partially_paid')
+            || Validator::make($fields, BookingData::rules())->fails()) {
+            return null;
         }
-        $start ??= $end;
-        $end ??= $start;
-        $editable = Trip::query()->editableBy($user);
-        if (! $start) {
-            return $editable->whereKey((int) ($data['trip_id'] ?? 0))->get();
+        $choice = $this->trips->automaticChoice($user, $data, lock: true);
+        if ($choice === null) {
+            return null;
         }
 
-        return $editable->whereDate('start_date', '<=', max($start, $end))
-            ->whereRaw('COALESCE(end_date, start_date) >= ?', [min($start, $end)])->orderBy('start_date')->get();
+        try {
+            return $this->storeConfirmation($user, $draft, $choice + $fields + ['mode' => 'new'], automatic: true);
+        } catch (ValidationException $error) {
+            // A duplicate or a trip that is no longer editable needs the traveller's decision.
+            if (array_intersect(['trip_choice', 'separate_booking'], array_keys($error->errors()))) {
+                return null;
+            }
+
+            throw $error;
+        }
     }
 
     public function matchingBookings(Trip $trip, BookingImport $draft): Collection
@@ -136,8 +157,21 @@ class BookingImports
 
     public function confirm(User $user, BookingImport $draft, array $values): BookingImport
     {
-        $bookingChanged = false;
-        $result = $this->storage->transaction(function () use ($user, $draft, $values, &$bookingChanged) {
+        $result = $this->storeConfirmation($user, $draft, $values);
+        if ($result->wasChanged('status') && in_array($values['mode'], ['new', 'update'], true)) {
+            try {
+                app(TripSummaryGenerator::class)->regenerate($result->trip);
+            } catch (Throwable) {
+                // The confirmed import is already committed.
+            }
+        }
+
+        return $result;
+    }
+
+    private function storeConfirmation(User $user, BookingImport $draft, array $values, bool $automatic = false): BookingImport
+    {
+        return $this->storage->transaction(function () use ($user, $draft, $values, $automatic) {
             $draft = BookingImport::forUser($user)->lockForUpdate()->findOrFail($draft->id);
             if ($draft->status === 'confirmed') {
                 return $draft;
@@ -152,12 +186,18 @@ class BookingImports
                 ]);
             } else {
                 $id = $draft->source === 'web' ? $draft->trip_id : $values['trip_choice'];
-                $trip = Trip::query()->editableBy($user)->lockForUpdate()->findOrFail($id);
+                $trip = Trip::query()->editableBy($user)->lockForUpdate()->find($id);
+                if (! $trip) {
+                    throw ValidationException::withMessages(['trip_choice' => 'Diese Reise steht für die Übernahme nicht mehr zur Verfügung. Bitte wähle eine Reise.']);
+                }
             }
             $booking = null;
             $mode = $values['mode'];
             if (in_array($mode, ['attach', 'update'], true)) {
-                $booking = $trip->bookings()->lockForUpdate()->findOrFail($values['target_id']);
+                $booking = $trip->bookings()->lockForUpdate()->find($values['target_id']);
+                if (! $booking) {
+                    throw ValidationException::withMessages(['target_id' => 'Diese Buchung steht in der gewählten Reise nicht mehr zur Verfügung. Bitte prüfe die Auswahl.']);
+                }
                 if (! hash_equals($booking->reviewFingerprint(), (string) $values['target_version'])) {
                     throw ValidationException::withMessages(['target_id' => 'Die Buchung wurde inzwischen geändert. Lade die Vorschau neu und vergleiche die Angaben.']);
                 }
@@ -172,24 +212,14 @@ class BookingImports
                 $booking->updateWithItinerary($fields);
             }
             $attached = $this->confirmFiles($draft, $trip, $booking);
-            if ($booking && ! empty($values['apply_segments']) && in_array($mode, ['new', 'update'], true)) {
-                app(BookingFlightImporter::class)->remember($booking, $data, $attached);
+            if ($booking && ($automatic || ! empty($values['apply_segments'])) && in_array($mode, ['new', 'update'], true)) {
+                app(BookingFlightImporter::class)->remember($booking, $data, $attached, apply: ! $automatic);
             }
             $draft->update(['trip_id' => $trip->id, 'booking_id' => $booking?->id, 'status' => 'confirmed', 'source_text' => null, 'extracted' => null]);
-            $draft->mail?->update(['trip_id' => $trip->id, 'status' => 'imported', 'processed_at' => now()]);
-            $bookingChanged = in_array($mode, ['new', 'update'], true);
+            $draft->mail?->update(['trip_id' => $trip->id, 'status' => 'imported', 'notes' => null, 'processed_at' => now()]);
 
             return $draft;
         });
-        if ($bookingChanged) {
-            try {
-                app(TripSummaryGenerator::class)->regenerate($result->trip);
-            } catch (Throwable) {
-                // The confirmed import is already committed.
-            }
-        }
-
-        return $result;
     }
 
     public function discard(BookingImport $draft): void

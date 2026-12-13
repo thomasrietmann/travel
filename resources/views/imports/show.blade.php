@@ -88,15 +88,15 @@
                             <input type="hidden" name="trip_choice" value="{{ $choice }}">
                             @if ($choice === 'new')
                                 <label class="block text-sm font-medium">Titel der neuen Reise
-                                    <input class="mt-1 w-full rounded-md border-slate-300" name="new_trip_title" value="{{ old('new_trip_title', data_get($draft->extracted, 'trip_title')) }}" required>
+                                    <input class="mt-1 w-full rounded-md border-slate-300" name="new_trip_title" value="{{ old('new_trip_title', $newTrip['new_trip_title']) }}" required>
                                 </label>
-                                <label class="block text-sm">Reiseziel<input name="new_trip_destination" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_destination', data_get($draft->extracted, 'trip_destination')) }}"></label>
+                                <label class="block text-sm">Reiseziel<input name="new_trip_destination" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_destination', $newTrip['new_trip_destination']) }}"></label>
                                 <label class="block text-sm">Reisetyp<select name="new_trip_type" class="mt-1 w-full rounded-md border-slate-300">
-                                    @foreach (\App\Models\Trip::TYPE_LABELS as $type => $label)<option value="{{ $type }}" @selected(old('new_trip_type', data_get($draft->extracted, 'trip_type') ?: 'other') === $type)>{{ $label }}</option>@endforeach
+                                    @foreach (\App\Models\Trip::TYPE_LABELS as $type => $label)<option value="{{ $type }}" @selected(old('new_trip_type', $newTrip['new_trip_type']) === $type)>{{ $label }}</option>@endforeach
                                 </select></label>
                                 <div class="grid gap-3 sm:grid-cols-2">
-                                    <label class="text-sm">Reisebeginn<input name="new_trip_start" type="date" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_start', data_get($draft->extracted, 'trip_start_date') ?: $fields['start_date']) }}"></label>
-                                    <label class="text-sm">Reiseende<input name="new_trip_end" type="date" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_end', data_get($draft->extracted, 'trip_end_date') ?: $fields['end_date']) }}"></label>
+                                    <label class="text-sm">Reisebeginn<input name="new_trip_start" type="date" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_start', $newTrip['new_trip_start']) }}"></label>
+                                    <label class="text-sm">Reiseende<input name="new_trip_end" type="date" class="mt-1 w-full rounded-md border-slate-300" value="{{ old('new_trip_end', $newTrip['new_trip_end']) }}"></label>
                                 </div>
                             @endif
                             @if ($target)

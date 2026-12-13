@@ -212,7 +212,9 @@ class BookingImportReviewTest extends TestCase
             ->assertSeeText('Originaler Mailtext')->assertDontSeeText($readOnly->title)->assertDontSee('data-import-review');
         $this->assertCount(2, $page->viewData('candidates'));
         $this->post(route('imports.confirm', $draft), ['mode' => 'document'])->assertSessionHasErrors('trip_choice');
-        $this->post(route('imports.confirm', $draft), ['mode' => 'document', 'trip_choice' => (string) $readOnly->id])->assertNotFound();
+        $this->post(route('imports.confirm', $draft), ['mode' => 'document', 'trip_choice' => (string) $readOnly->id])
+            ->assertRedirect(route('imports.show', [$draft, 'trip_choice' => $readOnly->id]))->assertSessionHasErrors('trip_choice');
+        $this->assertDatabaseCount('documents', 0);
         $this->post(route('imports.confirm', $draft), ['mode' => 'document', 'trip_choice' => (string) $second->id])
             ->assertRedirect(route('trips.show', [$second, 'liste' => 1]).'#documents');
         $this->assertDatabaseCount('bookings', 0);
