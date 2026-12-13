@@ -1,13 +1,10 @@
 <?php
 
-use App\Exceptions\MailImportNotConfigured;
-use App\Models\ImportedMail;
 use App\Models\User;
 use App\Services\EmailIdentity;
 use App\Services\IncomingMailImporter;
 use App\Services\MailImportLogger;
 use App\Services\PlanningSession;
-use App\Services\ProcessLock;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +37,7 @@ Artisan::command('mail:import {--limit= : Maximale Anzahl Mails fuer diesen Lauf
 
     try {
         $stats = app(IncomingMailImporter::class)->import((int) ($this->option('limit') ?: 0));
-    } catch (MailImportNotConfigured $exception) {
+    } catch (Throwable $exception) {
         $this->error($logger->reportFailure('Email-Import per Artisan ist fehlgeschlagen.', $exception));
 
         return 1;
@@ -88,18 +85,14 @@ Artisan::command('admin:create {email} {--name=Administrator}', function () {
 })->purpose('Create a new administrator without modifying existing users');
 
 Artisan::command('mail:retry {id}', function () {
-    return app(ProcessLock::class)->run('mail-import-service', function () {
-        $mail = ImportedMail::query()->findOrFail($this->argument('id'));
-        if (! in_array($mail->status, ['failed', 'blocked', 'processing'], true)) {
-            $this->error('Nur fehlgeschlagene oder blockierte Importe können wiederholt werden.');
+    if (! ctype_digit((string) $this->argument('id')) || ! app(IncomingMailImporter::class)->releaseForRetry((int) $this->argument('id'))) {
+        $this->error('Dieser Import kann nicht erneut freigegeben werden.');
 
-            return 1;
-        }
-        $mail->update(['status' => 'pending', 'attempts' => 0]);
-        $this->info('Import für den nächsten Lauf freigegeben. Die Mail muss noch ungelesen im Postfach liegen.');
+        return 1;
+    }
+    $this->info('Import für einen weiteren Abruf freigegeben. Die Mail muss noch im überwachten Postfach liegen.');
 
-        return 0;
-    });
+    return 0;
 })->purpose('Retry a retained mail after resolving its error');
 
 Artisan::command('planner:cleanup', function (PlanningSession $sessions) {

@@ -2,14 +2,21 @@
 
 namespace App\Services;
 
+use App\Exceptions\AiBudgetExceeded;
 use App\Exceptions\MailImportNotConfigured;
+use App\Models\BookingImport;
 use App\Models\ImportedMail;
+use App\Models\User;
+use Generator;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
 class IncomingMailImporter
 {
+    private const FINAL_STATUSES = ['imported', 'review', 'discarded', 'duplicate'];
+
     public function __construct(
         private readonly MailAiExtractor $extractor,
         private readonly BookingImports $drafts,
@@ -47,6 +54,21 @@ class IncomingMailImporter
         return $problems === [] ? null : implode(' ', $problems);
     }
 
+    public function releaseForRetry(int $id, ?User $owner = null): bool
+    {
+        return $this->lock->run('mail-import-service', function () use ($id, $owner): bool {
+            $mail = ImportedMail::query()
+                ->when($owner, fn ($query) => $query->where('user_id', $owner->id))
+                ->findOrFail($id);
+            $allowed = $owner ? ['failed'] : ImportedMail::RETRYABLE_STATUSES;
+            if (! in_array($mail->status, $allowed, true)) {
+                return false;
+            }
+
+            return $mail->update(['status' => 'pending', 'attempts' => 0]);
+        });
+    }
+
     public function import(int $limit = 0): array
     {
         $problem = self::activationProblem();
@@ -58,16 +80,47 @@ class IncomingMailImporter
             $this->mailbox->open();
             $stats = ['imported' => 0, 'ignored' => 0, 'failed' => 0, 'deferred' => 0];
             try {
-                foreach ($this->mailbox->messages(1000) as $uid) {
+                $uids = $this->mailbox->matchingUids();
+                if ($uids === []) {
+                    return $stats;
+                }
+                sort($uids, SORT_NUMERIC);
+                $scanKey = $this->mailbox->scanKey();
+                $cursor = Cache::get($scanKey);
+                $through = end($uids);
+                if ($cursor !== null) {
+                    // Finish the previous batch even if new messages arrive on every run.
+                    $remaining = array_filter($uids, fn ($uid) => $uid > $cursor['after'] && $uid <= $cursor['through']);
+                    if ($remaining !== []) {
+                        $uids = $remaining;
+                        $through = $cursor['through'];
+                    }
+                }
+                $workLimit = max(1, min(10, $limit ?: config('mail_import.max_messages', 10)));
+                $attempted = 0;
+                foreach ($this->recordsForScan(array_slice($uids, 0, 1000)) as $uid => $record) {
                     try {
-                        $stats[$this->importMessage((int) $uid)]++;
+                        $result = $this->importMessage($uid, $record);
                     } catch (Throwable $exception) {
                         $this->logger->error('Mail konnte nicht verarbeitet werden.', ['message_uid' => $uid, 'exception_class' => $exception::class]);
-                        $stats['failed']++;
+                        $result = 'failed';
                     }
-                    if (max(1, min(10, $limit ?: config('mail_import.max_messages', 10))) <= $stats['imported'] + $stats['failed']) {
+                    $stats[match ($result) {
+                        'duplicate' => 'ignored',
+                        'budget_wait' => 'deferred',
+                        default => $result,
+                    }]++;
+                    if (! in_array($result, ['ignored', 'deferred'], true)) {
+                        $attempted++;
+                    }
+                    if ($attempted >= $workLimit) {
                         break;
                     }
+                }
+                if ($uid < end($uids)) {
+                    Cache::put($scanKey, ['after' => $uid, 'through' => $through], now()->addWeek());
+                } elseif ($cursor !== null) {
+                    Cache::forget($scanKey);
                 }
             } finally {
                 $this->mailbox->close();
@@ -77,18 +130,64 @@ class IncomingMailImporter
         });
     }
 
-    private function importMessage(int $uid): string
+    /** @return Generator<int, ImportedMail> */
+    private function recordsForScan(array $uids): Generator
     {
-        $key = $this->mailbox->key($uid);
-        $existing = ImportedMail::query()->where('message_id', $key)->first();
-        if (in_array($existing?->status, ['imported', 'review', 'discarded'], true)) {
+        foreach (array_chunk($uids, 100) as $chunk) {
+            $keys = [];
+            foreach ($chunk as $uid) {
+                $keys[$uid] = $this->mailbox->key($uid);
+            }
+            $records = ImportedMail::whereIn('message_id', array_values($keys))->get()->keyBy('message_id');
+            foreach ($keys as $uid => $key) {
+                yield $uid => $records->get($key) ?? new ImportedMail(['message_id' => $key]);
+            }
+        }
+    }
+
+    private function importMessage(int $uid, ImportedMail $record): string
+    {
+        if (in_array($record->status, self::FINAL_STATUSES, true)) {
             $this->mailbox->markSeen($uid);
 
             return 'ignored';
         }
-        if ($existing && ($existing->attempts >= 3 || (in_array($existing->status, ['failed', 'blocked'], true) && $existing->updated_at->gt(now()->subMinutes(15))))) {
+        if ($record->status === 'budget_wait' && $record->updated_at->isToday()) {
             return 'deferred';
         }
+        if ($record->attempts >= 3 || (in_array($record->status, ['failed', 'blocked', 'processing'], true) && $record->updated_at?->gt(now()->subMinutes(15)))) {
+            return 'deferred';
+        }
+        // Header reads and sender verification may also fail or be interrupted.
+        $record->fill(['attempts' => (int) $record->attempts + 1, 'status' => 'processing',
+            'notes' => 'Mail wird verarbeitet.', 'processed_at' => null])->save();
+        try {
+            $result = $this->processMessage($uid, $record);
+        } catch (AiBudgetExceeded) {
+            $record->update(['attempts' => $record->attempts - 1, 'status' => 'budget_wait',
+                'notes' => 'Tageslimit erreicht. Erneuter Abruf ab dem nächsten Tag.']);
+
+            return 'budget_wait';
+        } catch (Throwable $exception) {
+            // A lost commit acknowledgement must never turn committed data into a retry.
+            $status = $record->fresh()?->status;
+            if (in_array($status, self::FINAL_STATUSES, true)) {
+                return $status === 'duplicate' ? 'duplicate' : 'imported';
+            }
+            $record->update(['status' => 'failed', 'notes' => 'Verarbeitung fehlgeschlagen; Wiederholung möglich.', 'processed_at' => now()]);
+            $this->logger->error('Mailverarbeitung fehlgeschlagen.', ['imported_mail_id' => $record->id, 'exception_class' => $exception::class]);
+
+            return 'failed';
+        }
+        if ($result !== 'failed') {
+            $this->mailbox->markSeen($uid);
+        }
+
+        return $result;
+    }
+
+    private function processMessage(int $uid, ImportedMail $record): string
+    {
         $headers = $this->mailbox->headers($uid);
         $raw = $this->mailbox->rawHeaders($uid);
         $size = (int) ($headers->Size ?? 0);
@@ -104,22 +203,10 @@ class IncomingMailImporter
         }
         $sender = $this->senders->address($headers, $raw, $readBody);
         $user = $sender ? ($user ?? $this->identities->verifiedUser($sender)) : null;
-        // Preserve deduplication of messages already committed by the previous release.
-        if (! $existing && $sender !== null && preg_match('/^Message-ID:\s*(.+)$/mi', $raw, $match)
-            && ImportedMail::query()->where('message_id', trim($match[1]))->where('sender_email', $sender)->where('status', 'imported')->exists()) {
-            $this->mailbox->markSeen($uid);
-
-            return 'ignored';
-        }
-        $subject = Str::limit(mb_decode_mimeheader((string) ($headers->subject ?? '')), 230, '');
-        $record = $existing ?? new ImportedMail(['message_id' => $key]);
-        // A repeated rejection must also start a new retry interval when all fields are unchanged.
-        $record->fill([
-            'sender_email' => $sender ?? '', 'subject' => $subject, 'user_id' => $user?->id,
-            'status' => $user ? 'processing' : 'blocked',
-            'notes' => $user ? 'Mail wird verarbeitet.' : 'Absenderauthentifizierung oder Adressbestätigung fehlt.',
-        ])->updateTimestamps()->save();
+        $subject = mb_scrub(mb_decode_mimeheader((string) ($headers->subject ?? '')), 'UTF-8');
+        $record->fill(['sender_email' => $sender, 'subject' => Str::limit($subject, 230, ''), 'user_id' => $user?->id]);
         if (! $user) {
+            $record->update(['status' => 'blocked', 'notes' => 'Absenderauthentifizierung oder Adressbestätigung fehlt.']);
             if (config('mail_import.auth_mode') === 'dkim') {
                 $this->logger->info('Mail zurückgehalten. DKIM-Signatur, signierten Empfänger und bestätigte Absenderadresse prüfen.', ['imported_mail_id' => $record->id]);
             }
@@ -127,28 +214,55 @@ class IncomingMailImporter
             // Leave unread so ownership/configuration can be corrected without losing mail.
             return 'failed';
         }
-        $record->increment('attempts');
-        try {
-            if (! $validSize) {
-                throw new RuntimeException('Mailgrösse ist ungültig.');
-            }
-            $mail = $this->reader->read($uid);
-            $data = $this->extractor->extract($user, $subject, $mail['body'], $mail['attachments']);
-            $this->drafts->mail($user, $record, $mail, $data);
-        } catch (Throwable $exception) {
-            // A lost commit acknowledgement must never turn committed data into a retry.
-            if (in_array($record->fresh()?->status, ['imported', 'review', 'discarded'], true)) {
-                return 'imported';
-            }
-            $record->update(['status' => 'failed', 'notes' => 'Verarbeitung fehlgeschlagen; Wiederholung möglich.', 'processed_at' => now()]);
-            $this->logger->error('Mailverarbeitung fehlgeschlagen.', ['imported_mail_id' => $record->id, 'exception_class' => $exception::class]);
-
-            return 'failed';
+        $record->save();
+        $messageId = $this->messageId($raw);
+        // Old releases keyed completed imports directly by the sender's Message-ID.
+        if ($messageId !== null && ImportedMail::where('message_id', $messageId)
+            ->where('sender_email', $sender)->where('user_id', $user->id)->where('status', 'imported')->exists()) {
+            return $this->recordDuplicate($record);
         }
-        // These operations must never turn a committed import into a retryable failure.
+        if (! $validSize) {
+            throw new RuntimeException('Mailgrösse ist ungültig.');
+        }
+        $mail = $this->reader->read($uid);
+        if (trim($subject) === '' && trim($mail['body']) === '' && $mail['attachments'] === []) {
+            throw new RuntimeException('Die E-Mail enthält keinen auswertbaren Inhalt.');
+        }
+        $key = null;
+        if ($messageId !== null && preg_match('/^<[^<>\s@]+@[^<>\s@]+>$/D', $messageId)) {
+            // A sender can reuse a Message-ID for a correction. Compare all imported content, too.
+            $files = [];
+            foreach ($mail['attachments'] as $file) {
+                $files[] = [$file['filename'], $file['mime_type'], hash('sha256', $file['contents'])];
+            }
+            $key = hash('sha256', serialize(['mail-v1', $user->id, $sender, $messageId, $subject, hash('sha256', $mail['body']), $files]));
+            if (BookingImport::where('upload_key', $key)->exists()) {
+                return $this->recordDuplicate($record);
+            }
+        }
+        $data = $this->extractor->extract($user, $record->subject, $mail['body'], $mail['attachments']);
+        $this->drafts->mail($user, $record, $mail, $data, $key);
         $this->logger->info('Mail zur Prüfung gespeichert.', ['imported_mail_id' => $record->id, 'user_id' => $user->id]);
-        $this->mailbox->markSeen($uid);
 
         return 'imported';
+    }
+
+    private function messageId(string $headers): ?string
+    {
+        $unfolded = preg_replace('/\r?\n[ \t]+/', ' ', $headers);
+        if (preg_match_all('/^Message-ID:([^\r\n]*)/mi', $unfolded, $matches) !== 1) {
+            return null;
+        }
+        $id = trim($matches[1][0]);
+
+        // Historical releases stored the header verbatim, including non-standard provider IDs.
+        return preg_match('/^[\x20-\x7e]{1,998}$/D', $id) && ! str_starts_with($id, 'imap:') ? $id : null;
+    }
+
+    private function recordDuplicate(ImportedMail $record): string
+    {
+        $record->update(['status' => 'duplicate', 'notes' => 'Bereits zugestellte E-Mail.', 'processed_at' => now()]);
+
+        return 'duplicate';
     }
 }

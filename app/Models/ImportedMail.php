@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ImportedMail extends Model
 {
+    public const RETRYABLE_STATUSES = ['blocked', 'failed', 'processing'];
+
     protected $fillable = [
         'attempts',
         'user_id',
@@ -30,7 +32,8 @@ class ImportedMail extends Model
     public function getStatusLabelAttribute(): string
     {
         return match ($this->status) {
-            'review' => 'Zur Prüfung bereit', 'imported' => 'Importiert', 'discarded' => 'Verworfen',
+            'review' => 'Zur Prüfung bereit', 'imported' => 'Importiert', 'discarded' => 'Verworfen', 'duplicate' => 'Doppelte Zustellung',
+            'budget_wait' => 'Wartet auf freies KI-Tageskontingent',
             'failed' => 'Fehlgeschlagen', 'blocked' => 'Zurückgehalten', 'pending' => 'Vorgemerkt', default => 'In Prüfung',
         };
     }

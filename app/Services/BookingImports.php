@@ -67,13 +67,14 @@ class BookingImports
         });
     }
 
-    public function mail(User $user, ImportedMail $mail, array $message, array $data): void
+    public function mail(User $user, ImportedMail $mail, array $message, array $data, ?string $deliveryKey = null): void
     {
-        $this->storage->transaction(function () use ($user, $mail, $message, $data) {
+        $this->storage->transaction(function () use ($user, $mail, $message, $data, $deliveryKey) {
             $candidates = $this->candidateTrips($user, $data);
             $draft = BookingImport::create([
                 'user_id' => $user->id, 'trip_id' => $candidates->count() === 1 ? $candidates->first()->id : null,
                 'imported_mail_id' => $mail->id, 'source' => 'mail', 'status' => 'review',
+                'upload_key' => $deliveryKey,
                 'title' => $mail->subject ?: 'Weitergeleitete E-Mail', 'source_text' => Str::limit($message['body'], 12000, ''), 'extracted' => $data,
             ]);
             foreach ($message['attachments'] as $attachment) {
@@ -200,7 +201,8 @@ class BookingImports
                 $this->storage->scheduleDeletion($file->file_path);
                 $file->update(['file_path' => null]);
             }
-            $draft->update(['status' => 'discarded', 'source_text' => null, 'extracted' => null, 'upload_key' => null]);
+            $draft->update(['status' => 'discarded', 'source_text' => null, 'extracted' => null,
+                'upload_key' => $draft->source === 'mail' ? $draft->upload_key : null]);
             $draft->mail?->update(['status' => 'discarded']);
         });
     }

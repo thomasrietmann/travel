@@ -81,6 +81,10 @@ Die Tabelle `booking_flight_extractions` speichert den Dateiinhalt-Hash und das 
 
 Weitergeleitete Mails werden nur einem Benutzer mit bestätigter, eindeutiger Adresse und akzeptierter Absenderauthentifizierung zugeordnet. SMTP-Daten werden in `.env` hinterlegt; Bestätigungsmails werden unter Einstellungen angefordert. Bestehende Benutzer können sich auch ohne Bestätigung weiterhin anmelden.
 
+Auch **Als Anhang weiterleiten** wird für eingebettete Originalmails (`message/rfc822`) unterstützt. Der Belegeingang übernimmt den lesbaren Buchungstext sowie unterstützte PDF-, JPEG-, PNG- und WebP-Belege aus der Weiterleitung.
+
+Der Mailimport sendet Betreff, bis zu 12’000 Zeichen Mailtext und die unterstützten PDF- und Bildbelege gemeinsam an die OpenAI Responses API. PDFs werden direkt als Dateidaten übergeben. TripControl fordert strukturierte Buchungsdaten mit `store=false` an. Das Modell ist über `OPENAI_BOOKING_MODEL` wählbar. TripControl vergleicht die erkannten Buchungsdaten lokal mit den bearbeitbaren Reisen. Fehlt ein passender Zeitraum oder kommen mehrere Reisen infrage, wählt der Benutzer die Zielreise im Belegeingang. [Dateieingaben](https://developers.openai.com/api/docs/guides/file-inputs) · [Strukturierte Ausgaben](https://developers.openai.com/api/docs/guides/structured-outputs)
+
 Standardmässig prüft `MAIL_IMPORT_AUTH_MODE=authserv` das DMARC-Ergebnis des bestätigten Empfangsservers. Bis Metanet seine Kennung bestätigt, kann `MAIL_IMPORT_AUTH_MODE=dkim` Weiterleitungen automatisch anhand ihrer DKIM-Signatur prüfen. Dafür die Importadresse beim Weiterleiten ins **An** oder **Cc** setzen. TripControl prüft den öffentlichen DNS-Schlüssel der Absenderdomain, den signierten Empfänger, den vorhandenen Betreff und den vollständigen Nachrichteninhalt. Beide Modi benötigen `MAIL_IMPORT_ENABLED=true`. [Einrichtung und Rückkehr zum Standardmodus](DEPLOY_METANET.md#7-mailimport-separat-freigeben)
 
 ```bash
@@ -88,7 +92,9 @@ php artisan mail:import --limit=1
 php artisan mail:retry ID
 ```
 
-Fehlerhafte Mails bleiben ungelesen, Wiederholungen sind begrenzt. Neue Importidentitäten enthalten Mailbox, UIDVALIDITY und UID. Bereits erfolgreiche alte Message-ID-Einträge bleiben bei der Duplikatprüfung berücksichtigt. Neue Mail-PDFs enthalten sicher escapeten Text; bereits gespeicherte Dokumente werden nicht neu gerendert.
+Fehlerhafte Mails bleiben ungelesen. Nach der Fehlerkorrektur kann ein Administrator sie unter **E-Mail-Import → Erneut freigeben** für einen weiteren Abruf vormerken. Bei erreichtem KI-Tageslimit läuft die Prüfung ab dem nächsten Kalendertag automatisch weiter.
+
+TripControl erkennt bekannte Postfach-UIDs. Für neue Importe mit eindeutiger Message-ID erkennt es auch eine erneute Zustellung unter anderer UID anhand von Konto, Absender, Betreff, Mailtext und Anhängen. Eine geänderte Bestätigung mit derselben Message-ID erhält einen eigenen Prüfentwurf. Für frühere Importe gelten die bereits gespeicherten UIDs und historischen Message-ID-Einträge. Neue Mail-PDFs stellen den Mailinhalt als Text dar.
 
 ## Betrieb
 

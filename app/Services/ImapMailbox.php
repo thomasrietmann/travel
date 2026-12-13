@@ -8,13 +8,18 @@ class ImapMailbox
 {
     private mixed $connection = null;
 
+    private ?int $uidValidity = null;
+
     public function open(): void
     {
+        $this->uidValidity = null;
         if (! function_exists('imap_open')) {
             throw new RuntimeException('Die PHP-IMAP-Erweiterung fehlt.');
         }
         $mailbox = (string) config('mail_import.imap.mailbox');
-        if (! str_contains($mailbox, '/ssl') || str_contains($mailbox, '/novalidate-cert')) {
+        $options = preg_match('/^\{([^{}\r\n]+)\}/', $mailbox, $server)
+            ? array_slice(explode('/', strtolower($server[1])), 1) : [];
+        if (! in_array('ssl', $options, true) || in_array('novalidate-cert', $options, true)) {
             throw new RuntimeException('IMAP benötigt TLS mit Zertifikatsprüfung.');
         }
         foreach ([IMAP_OPENTIMEOUT, IMAP_READTIMEOUT, IMAP_WRITETIMEOUT, IMAP_CLOSETIMEOUT] as $type) {
@@ -22,6 +27,8 @@ class ImapMailbox
         }
         $this->connection = @imap_open($mailbox, config('mail_import.imap.username'), config('mail_import.imap.password'));
         if (! $this->connection) {
+            imap_errors();
+            imap_alerts();
             throw new RuntimeException('Mailkonto konnte nicht geöffnet werden.');
         }
     }
@@ -31,13 +38,22 @@ class ImapMailbox
         if ($this->connection) {
             imap_close($this->connection);
             $this->connection = null;
+            imap_errors();
+            imap_alerts();
         }
     }
 
-    public function messages(int $limit): array
+    public function matchingUids(): array
     {
         // Keep verification, MIME reads and acknowledgement on the same message after an expunge.
-        return array_slice(imap_search($this->connection, config('mail_import.imap.search', 'UNSEEN'), SE_UID) ?: [], 0, $limit);
+        imap_errors();
+        $uids = imap_search($this->connection, config('mail_import.imap.search', 'UNSEEN'), SE_UID);
+        // c-client returns false both for an empty result and for a rejected search.
+        if ($uids === false && imap_errors()) {
+            throw new RuntimeException('IMAP-Suche fehlgeschlagen. Suchkriterium und Postfach prüfen.');
+        }
+
+        return $uids ?: [];
     }
 
     public function headers(int $uid): object
@@ -71,12 +87,25 @@ class ImapMailbox
 
     public function key(int $uid): string
     {
-        $status = imap_status($this->connection, config('mail_import.imap.mailbox'), SA_UIDVALIDITY);
-        if (! $status || ! $status->uidvalidity) {
-            throw new RuntimeException('Mailbox-Identität fehlt.');
+        return 'imap:'.hash('sha256', $this->uidNamespace().'|'.$uid);
+    }
+
+    public function scanKey(): string
+    {
+        return 'mail-import-scan:'.hash('sha256', $this->uidNamespace().'|'.config('mail_import.imap.search', 'UNSEEN'));
+    }
+
+    protected function uidNamespace(): string
+    {
+        if ($this->uidValidity === null) {
+            $status = imap_status($this->connection, config('mail_import.imap.mailbox'), SA_UIDVALIDITY);
+            if (! $status || ! $status->uidvalidity) {
+                throw new RuntimeException('Mailbox-Identität fehlt.');
+            }
+            $this->uidValidity = (int) $status->uidvalidity;
         }
 
-        return 'imap:'.hash('sha256', config('mail_import.imap.mailbox').'|'.config('mail_import.imap.username').'|'.$status->uidvalidity.'|'.$uid);
+        return config('mail_import.imap.mailbox').'|'.config('mail_import.imap.username').'|'.$this->uidValidity;
     }
 
     public function markSeen(int $uid): void

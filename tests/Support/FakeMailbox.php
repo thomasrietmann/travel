@@ -25,13 +25,15 @@ class FakeMailbox extends ImapMailbox
 
     public ?object $mime = null;
 
+    public array $uids = [1];
+
     public function open(): void {}
 
     public function close(): void {}
 
-    public function messages(int $limit): array
+    public function matchingUids(): array
     {
-        return [1];
+        return $this->uids;
     }
 
     public function headers(int $number): object
@@ -50,9 +52,9 @@ class FakeMailbox extends ImapMailbox
         return $this->raw ?? "From: {$this->sender}\r\nMessage-ID: <legacy@example.com>\r\n{$this->auth}\r\n";
     }
 
-    public function key(int $number): string
+    protected function uidNamespace(): string
     {
-        return 'imap:test-'.$number;
+        return 'test-mailbox';
     }
 
     public function structure(int $number): object

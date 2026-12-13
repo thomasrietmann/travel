@@ -37,6 +37,7 @@
         <summary>Buchungsbestätigung per E-Mail weiterleiten</summary>
         @if (config('mail_import.enabled'))
             <p class="mt-2 text-sm">Leite die Mail von einer bestätigten Adresse an <strong>{{ config('mail_import.recipient') }}</strong> weiter (An oder Cc).</p>
+            <p class="mt-1 text-sm">OpenAI liest Betreff, Mailtext und unterstützte PDF- oder Bildbelege aus. TripControl schlägt anhand der erkannten Daten eine Reise vor. Du prüfst den Vorschlag vor der Übernahme.</p>
             <p class="mt-1 text-sm">Deine Login-Adresse ist {{ auth()->user()->hasVerifiedEmail() ? 'bestätigt' : 'noch unbestätigt' }}. <a href="{{ route('settings.index') }}" class="underline">Absenderadressen verwalten</a></p>
         @else
             <p class="mt-2 text-sm">Der Mailimport ist zurzeit deaktiviert. Du kannst Belege direkt in deiner Reise hinzufügen.</p>

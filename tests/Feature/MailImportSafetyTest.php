@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\AiBudgetExceeded;
 use App\Models\Booking;
+use App\Models\BookingImport;
 use App\Models\ImportedMail;
 use App\Models\Trip;
 use App\Models\User;
 use App\Services\BookingFlightImporter;
+use App\Services\BookingImports;
 use App\Services\DocumentStorage;
 use App\Services\ImapMailbox;
 use App\Services\IncomingMailImporter;
@@ -179,6 +182,56 @@ class MailImportSafetyTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public static function previousDraftStates(): array
+    {
+        return [['review'], ['confirmed'], ['discarded']];
+    }
+
+    #[DataProvider('previousDraftStates')]
+    public function test_redelivery_under_a_new_uid_reuses_the_result_but_accepts_corrected_files(string $state): void
+    {
+        $this->extractor()->shouldReceive('extract')->twice()->andReturn(['trip_id' => $this->trip->id, 'title' => 'Ticket']);
+        $service = app(IncomingMailImporter::class);
+        $this->assertSame(1, $service->import()['imported']);
+        $draft = BookingImport::sole();
+        if ($state === 'discarded') {
+            app(BookingImports::class)->discard($draft);
+        } elseif ($state === 'confirmed') {
+            $this->confirmDraft($this->trip);
+        }
+
+        $this->mailbox->uids = [2];
+        $this->assertSame(1, $service->import()['ignored']);
+        $this->assertDatabaseHas('imported_mails', ['message_id' => $this->mailbox->key(2), 'status' => 'duplicate']);
+        $reads = $this->mailbox->reads;
+        $this->assertSame(1, $service->import()['ignored']);
+        $this->assertSame($reads, $this->mailbox->reads);
+        $this->assertDatabaseCount('booking_imports', 1);
+
+        $this->mailbox->uids = [3];
+        $this->mailbox->contents .= "\nChanged itinerary";
+        $this->assertSame(1, $service->import()['imported']);
+        $this->assertDatabaseCount('booking_imports', 2);
+        $this->assertSame($state, $draft->fresh()->status);
+    }
+
+    public static function legacyMessageIds(): array
+    {
+        return [['<legacy@example.com>'], ['provider-id-0123']];
+    }
+
+    #[DataProvider('legacyMessageIds')]
+    public function test_completed_legacy_message_id_is_recognised_without_reopening_the_message_body(string $messageId): void
+    {
+        $this->mailbox->raw = str_replace('<legacy@example.com>', $messageId, $this->mailbox->rawHeaders(1));
+        ImportedMail::create(['message_id' => $messageId, 'user_id' => $this->trip->user_id,
+            'sender_email' => $this->mailbox->sender, 'status' => 'imported']);
+        $this->extractor()->shouldNotReceive('extract');
+        $this->assertSame(1, app(IncomingMailImporter::class)->import()['ignored']);
+        $this->assertSame(0, $this->mailbox->reads);
+        $this->assertDatabaseCount('booking_imports', 0);
+    }
+
     public function test_seen_failure_never_repeats_a_committed_booking(): void
     {
         $this->extractor()->shouldReceive('extract')->once()->andReturn(['trip_id' => $this->trip->id, 'title' => 'Ticket']);
@@ -204,6 +257,81 @@ class MailImportSafetyTest extends TestCase
         $this->artisan('mail:retry', ['id' => $record->id])->assertSuccessful();
         $this->extractor()->shouldReceive('extract')->once()->andReturn(['trip_id' => $this->trip->id]);
         $this->assertSame(1, app(IncomingMailImporter::class)->import()['imported']);
+    }
+
+    public function test_header_read_errors_are_recorded_and_wait_before_retrying(): void
+    {
+        $mailbox = Mockery::mock(FakeMailbox::class)->makePartial();
+        $mailbox->shouldReceive('headers')->once()->andThrow(new RuntimeException('private-server-reply'));
+        $this->app->instance(ImapMailbox::class, $mailbox);
+        $this->extractor()->shouldNotReceive('extract');
+        $service = app(IncomingMailImporter::class);
+
+        $this->assertSame(1, $service->import()['failed']);
+        $this->assertSame(1, $service->import()['deferred']);
+        $this->assertDatabaseHas('imported_mails', ['status' => 'failed', 'attempts' => 1, 'user_id' => null]);
+        $this->assertStringNotContainsString('private-server-reply', ImportedMail::sole()->notes);
+        $this->assertSame(0, $mailbox->seen);
+    }
+
+    public function test_only_a_completely_empty_message_is_rejected_before_ai(): void
+    {
+        $mailbox = Mockery::mock(FakeMailbox::class)->makePartial();
+        $mailbox->mime = (object) ['type' => 0, 'subtype' => 'plain'];
+        $mailbox->contents = " \r\n";
+        $empty = $this->mailbox->headers(1);
+        $empty->subject = ' ';
+        $subjectOnly = clone $empty;
+        $subjectOnly->subject = 'Bahnfahrt nach Bern am 10.05.2027';
+        $mailbox->shouldReceive('headers')->twice()->andReturn($empty, $subjectOnly);
+        $this->app->instance(ImapMailbox::class, $mailbox);
+        $this->extractor()->shouldReceive('extract')->once()
+            ->withArgs(fn ($user, $subject, $text, $files) => $subject === $subjectOnly->subject && $text === '' && $files === [])
+            ->andReturn([]);
+        $service = app(IncomingMailImporter::class);
+
+        $this->assertSame(1, $service->import()['failed']);
+        $this->assertSame(0, $mailbox->seen);
+        $this->assertDatabaseCount('booking_imports', 0);
+        $mailbox->uids = [2];
+        $this->assertSame(1, $service->import()['imported']);
+        $this->assertDatabaseHas('booking_imports', ['title' => $subjectOnly->subject]);
+    }
+
+    public function test_blocked_mail_stops_after_three_attempts_until_an_explicit_retry(): void
+    {
+        $this->mailbox->auth = '';
+        $service = app(IncomingMailImporter::class);
+        $this->extractor()->shouldNotReceive('extract');
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $this->assertSame(1, $service->import()['failed']);
+            $this->assertDatabaseHas('imported_mails', ['status' => 'blocked', 'attempts' => $attempt]);
+            $this->travel(16)->minutes();
+        }
+        $this->assertSame(1, $service->import()['deferred']);
+        $this->assertSame(0, $this->mailbox->reads);
+        $this->assertSame(0, $this->mailbox->seen);
+        $this->artisan('mail:retry', ['id' => ImportedMail::sole()->id])->assertSuccessful();
+        $this->assertSame(1, $service->import()['failed']);
+        $this->assertDatabaseHas('imported_mails', ['status' => 'blocked', 'attempts' => 1]);
+    }
+
+    public function test_daily_budget_waits_for_a_new_calendar_day_and_preserves_retries(): void
+    {
+        $this->travelTo(now()->setTime(23, 50));
+        $extractor = $this->extractor();
+        $extractor->shouldReceive('extract')->once()->ordered()->andThrow(new AiBudgetExceeded);
+        $extractor->shouldReceive('extract')->once()->ordered()->andReturn(['trip_id' => $this->trip->id]);
+        $service = app(IncomingMailImporter::class);
+
+        $this->assertSame(1, $service->import()['deferred']);
+        $this->assertDatabaseHas('imported_mails', ['attempts' => 0, 'status' => 'budget_wait']);
+        $this->assertSame(1, $service->import()['deferred']);
+        $this->assertSame(0, $this->mailbox->seen);
+        $this->travel(11)->minutes();
+        $this->assertSame(1, $service->import()['imported']);
+        $this->assertSame(1, $this->mailbox->seen);
+        $this->assertDatabaseCount('booking_imports', 1);
     }
 
     public function test_forged_or_unverified_sender_stays_blocked_without_reading_body(): void

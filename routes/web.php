@@ -32,6 +32,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
     Route::get('/mail-import', [MailImportController::class, 'index'])->name('mail-import.index');
     Route::post('/mail-import', [MailImportController::class, 'store'])->middleware('throttle:ai-import')->name('mail-import.store');
+    Route::post('/mail-import/{mail}/retry', [MailImportController::class, 'retry'])->whereNumber('mail')->middleware('throttle:writes')->name('mail-import.retry');
 });
 
 Route::middleware(['auth', 'not_admin', 'throttle:writes'])->group(function () {

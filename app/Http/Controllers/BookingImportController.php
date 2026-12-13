@@ -10,7 +10,7 @@ use App\Models\Trip;
 use App\Services\BookingData;
 use App\Services\BookingImports;
 use App\Services\DocumentStorage;
-use App\Services\ProcessLock;
+use App\Services\IncomingMailImporter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -180,14 +180,10 @@ class BookingImportController extends Controller
         return redirect()->route('imports.index')->with('status', 'Entwurf verworfen.');
     }
 
-    public function retryMail(Request $request, int $mail, ProcessLock $lock): RedirectResponse
+    public function retryMail(Request $request, int $mail, IncomingMailImporter $importer): RedirectResponse
     {
         try {
-            $lock->run('mail-import-service', function () use ($request, $mail) {
-                $record = ImportedMail::where('user_id', $request->user()->id)->findOrFail($mail);
-                abort_unless($record->status === 'failed', 409);
-                $record->update(['status' => 'pending', 'attempts' => 0]);
-            });
+            abort_unless($importer->releaseForRetry($mail, $request->user()), 409);
         } catch (ProcessLockBusy) {
             return back()->with('status', 'Der Postfachabruf läuft gerade. Versuche es nach dem Abruf erneut.');
         }

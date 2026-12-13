@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exceptions\ProcessLockBusy;
 use App\Http\Controllers\Controller;
 use App\Models\ImportedMail;
 use App\Services\IncomingMailImporter;
@@ -17,10 +18,25 @@ class MailImportController extends Controller
     public function index(): View
     {
         return view('admin.mail_import.index', [
-            'imports' => ImportedMail::query()->latest('updated_at')->limit(50)->get(['id', 'status', 'attempts', 'updated_at']),
+            'imports' => ImportedMail::query()->latest('updated_at')->latest('id')->simplePaginate(50, ['id', 'status', 'attempts', 'updated_at']),
             'logLines' => $this->logger->lastLines(),
             'logPath' => $this->logger->path(),
         ]);
+    }
+
+    public function retry(int $mail, IncomingMailImporter $importer): RedirectResponse
+    {
+        try {
+            $released = $importer->releaseForRetry($mail);
+        } catch (ProcessLockBusy) {
+            return to_route('admin.mail-import.index')->with('error', 'Der Postfachabruf läuft gerade. Versuche es nach dem Abruf erneut.');
+        }
+        if (! $released) {
+            return to_route('admin.mail-import.index')->with('error', 'Dieser Import kann nicht erneut freigegeben werden.');
+        }
+        $this->logger->info('Mail erneut zum Abruf freigegeben.', ['admin_user_id' => request()->user()->id, 'imported_mail_id' => $mail]);
+
+        return to_route('admin.mail-import.index')->with('status', 'Die E-Mail ist für einen weiteren Abruf freigegeben.');
     }
 
     public function store(IncomingMailImporter $importer): RedirectResponse
